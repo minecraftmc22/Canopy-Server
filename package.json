@@ -1,0 +1,17 @@
+{
+  "name": "canopy-server",
+  "version": "1.0.0",
+  "description": "Canopy Server — accounts, friend rooms, shared queue and playback sync for Folia's JES Listen Together",
+  "private": true,
+  "type": "module",
+  "main": "src/server.mjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "license": "AGPL-3.0",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:watch": "node --test --watch test/*.test.mjs"
+  }
+}

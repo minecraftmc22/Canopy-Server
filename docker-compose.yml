@@ -1,0 +1,23 @@
+services:
+  canopy-server:
+    build: .
+    image: canopy-server:latest
+    container_name: canopy-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      CANOPY_PORT: 8787
+      CANOPY_DATA_DIR: /data
+      # CANOPY_PUBLIC_URL: https://canopy.example.com
+      # CANOPY_ADMINS: admin
+      # CANOPY_ADMIN_IPS: 127.0.0.1/32,10.0.0.0/8
+      # CANOPY_TRUST_PROXY: "1"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.CANOPY_PORT || 8787) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
