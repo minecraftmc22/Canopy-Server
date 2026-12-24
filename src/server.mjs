@@ -108,7 +108,7 @@ export function createServer(options = {}) {
     // Apply settings passed directly as options (mostly for tests).
     const settingKeys = [
         'registrationOpen', 'defaultMaxMembers', 'defaultAllowMemberPlayback',
-        'defaultAllowMemberQueue', 'defaultIsPublic', 'sensitiveWords',
+        'defaultAllowMemberQueue', 'defaultIsPublic', 'sensitiveWords', 'userAgreement',
     ];
     const settingsPatch = {};
     for (const key of settingKeys) {

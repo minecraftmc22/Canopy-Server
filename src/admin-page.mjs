@@ -473,6 +473,23 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
                 </div>
                 <div id="config-extra" class="hint" style="margin-top:14px"></div>
             </div>
+
+            <div class="card config-card" style="margin-top:16px">
+                <h2>用户协议</h2>
+                <p class="hint">面向客户端展示的《用户协议》，中文与英文各限 10000 字符；某一语言留空将恢复为内置默认文本。</p>
+                <label class="field">中文
+                    <textarea id="cfg-agreement-zh" maxlength="10000" placeholder="《用户协议》中文内容" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-agreement-zh-count">0 / 10000</span>
+                </label>
+                <label class="field">English
+                    <textarea id="cfg-agreement-en" maxlength="10000" placeholder="User Agreement (English)" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-agreement-en-count">0 / 10000</span>
+                </label>
+                <div class="row" style="margin-top:14px">
+                    <button class="btn" id="agreement-save" type="button">保存协议</button>
+                    <span class="hint" id="agreement-updated"></span>
+                </div>
+            </div>
         </section>
 
         <section id="tab-audit" class="tab-panel">
@@ -1665,6 +1682,28 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
 
     // ---- config ----
 
+    var AGREEMENT_MAX = 10000;
+
+    function agreementText(lang) {
+        var el = $('#cfg-agreement-' + lang);
+        return el ? el.value : '';
+    }
+
+    function updateAgreementCounters() {
+        ['zh', 'en'].forEach(function (lang) {
+            var counter = $('#cfg-agreement-' + lang + '-count');
+            if (counter) counter.textContent = agreementText(lang).length + ' / ' + AGREEMENT_MAX;
+        });
+    }
+
+    function renderAgreementUpdated(cfg) {
+        var el = $('#agreement-updated');
+        if (!el) return;
+        var ts = cfg ? Number(cfg.userAgreementUpdatedAt) : NaN;
+        if (!isFinite(ts) || ts <= 0) ts = cfg ? Number(cfg.configUpdatedAt) : NaN;
+        el.textContent = isFinite(ts) && ts > 0 ? '服务器最近更新：' + fmtTime(ts) : '';
+    }
+
     async function loadConfig() {
         try {
             var cfg = await fetchConfig();
@@ -1678,6 +1717,13 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
             if (queue) queue.checked = Boolean(cfg.defaultAllowMemberQueue);
             var pub = $('#cfg-defaultIsPublic');
             if (pub) pub.checked = Boolean(cfg.defaultIsPublic);
+            var agreement = cfg.userAgreement && typeof cfg.userAgreement === 'object' ? cfg.userAgreement : {};
+            var zhEl = $('#cfg-agreement-zh');
+            if (zhEl) zhEl.value = typeof agreement.zh === 'string' ? agreement.zh : '';
+            var enEl = $('#cfg-agreement-en');
+            if (enEl) enEl.value = typeof agreement.en === 'string' ? agreement.en : '';
+            updateAgreementCounters();
+            renderAgreementUpdated(cfg);
             var extras = [];
             extras.push('管理员账号：' + ((cfg.admins && cfg.admins.length) ? cfg.admins.join(', ') : '未配置 CANOPY_ADMINS'));
             extras.push('管理员 IP 白名单：' + ((cfg.adminIps && cfg.adminIps.length) ? cfg.adminIps.join(', ') : '未限制'));
@@ -1712,6 +1758,32 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
             await loadConfig();
         } catch (err) {
             handleApiError(err);
+        }
+    }
+
+    async function saveAgreement() {
+        var zh = agreementText('zh');
+        var en = agreementText('en');
+        if (zh.length > AGREEMENT_MAX) {
+            toast('中文协议不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
+            return;
+        }
+        if (en.length > AGREEMENT_MAX) {
+            toast('英文协议不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
+            return;
+        }
+        var btn = $('#agreement-save');
+        if (btn) btn.disabled = true;
+        try {
+            var data = await api('/api/admin/config', { method: 'PATCH', body: { userAgreement: { zh: zh, en: en } } });
+            state.config = data.config || data;
+            renderAgreementUpdated(state.config);
+            updateAgreementCounters();
+            toast('用户协议已保存', 'ok');
+        } catch (err) {
+            handleApiError(err);
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 
@@ -1911,6 +1983,13 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
 
         var configSave = $('#config-save');
         if (configSave) configSave.addEventListener('click', saveConfig);
+
+        var agreementSave = $('#agreement-save');
+        if (agreementSave) agreementSave.addEventListener('click', saveAgreement);
+        var agreementZh = $('#cfg-agreement-zh');
+        if (agreementZh) agreementZh.addEventListener('input', updateAgreementCounters);
+        var agreementEn = $('#cfg-agreement-en');
+        if (agreementEn) agreementEn.addEventListener('input', updateAgreementCounters);
 
         var auditRefresh = $('#audit-refresh');
         if (auditRefresh) auditRefresh.addEventListener('click', function () { loadAudit(); });

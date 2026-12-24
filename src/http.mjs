@@ -523,6 +523,8 @@ function sendAdminResult(res, result, pathname, { csp = false } = {}) {
 export function createHttpHandler(deps) {
     const { db, config, settings, auth, friends, rooms, avatars, log } = deps;
     // chat is available on deps too; kept for symmetry / future use.
+    // Fallback updatedAt for /api/agreement before the agreement is ever customized.
+    const serverStartAt = Date.now();
 
     const sendFailure = (res, r) => {
         if (r && r.ok === false) {
@@ -623,6 +625,17 @@ export function createHttpHandler(deps) {
                     service: 'canopy',
                     version: SERVER_VERSION,
                     serverTime: Date.now(),
+                });
+                return;
+            }
+
+            // Public User Agreement (no auth): served even without the admin module.
+            if (method === 'GET' && pathname === '/api/agreement') {
+                const current = settings.get();
+                sendJson(res, 200, {
+                    ok: true,
+                    agreement: { zh: current.userAgreement.zh, en: current.userAgreement.en },
+                    updatedAt: current.userAgreementUpdatedAt ?? serverStartAt,
                 });
                 return;
             }

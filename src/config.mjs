@@ -23,6 +23,29 @@ function parseList(value) {
         .filter(Boolean);
 }
 
+/** Max characters for each language of the user agreement. */
+export const USER_AGREEMENT_MAX_CHARS = 10000;
+
+/**
+ * Built-in default User Agreement shown at account registration.
+ * Used whenever the stored settings have no customized text; admins override
+ * it via the userAgreement setting ({ zh?, en? }).
+ */
+export const DEFAULT_USER_AGREEMENT = Object.freeze({
+    zh: '本服务器由运营者自建，注册账号即表示你已阅读并同意以下条款：\n'
+        + '1. 仅将本服务用于合法用途，不发布违法违规、侵犯他人权益的内容；\n'
+        + '2. 房间聊天、私信与昵称等内容由服务器存储，用于房间功能与滥用审核；管理员可在管理面板查看并删除违规内容；\n'
+        + '3. 在房间内播放的音乐及其版权责任由使用者自行承担，本服务不存储、不转发任何音频；\n'
+        + '4. 管理员可依上述条款封禁或删除违规账号；\n'
+        + '5. 你的账号数据（用户名、昵称、好友、歌单、历史记录）存储在本服务器上，离开前请自行导出备份。',
+    en: 'This server is self-hosted by its operator. By registering an account you confirm that you have read and agree to the following terms:\n'
+        + '1. Use this service only for lawful purposes; do not post content that is illegal or infringes the rights of others;\n'
+        + '2. Room chat, direct messages, nicknames and similar content are stored on the server for room functionality and abuse review; administrators may view and delete content that violates these terms from the admin panel;\n'
+        + '3. Responsibility for the music played in rooms and its copyright lies entirely with the users who play it; this service does not store or forward any audio;\n'
+        + '4. Administrators may ban or delete accounts that violate the terms above;\n'
+        + '5. Your account data (username, nickname, friends, playlists and history) is stored on this server; export a backup before leaving.',
+});
+
 /**
  * Read runtime configuration from environment variables.
  * @param {Record<string, string | undefined>} env
@@ -59,6 +82,8 @@ function cloneSettings(value) {
         defaultAllowMemberQueue: value.defaultAllowMemberQueue,
         defaultIsPublic: value.defaultIsPublic,
         sensitiveWords: value.sensitiveWords.map((item) => ({ word: item.word, action: item.action })),
+        userAgreement: { zh: value.userAgreement.zh, en: value.userAgreement.en },
+        userAgreementUpdatedAt: value.userAgreementUpdatedAt,
     };
 }
 
@@ -70,7 +95,36 @@ function defaultSettings() {
         defaultAllowMemberQueue: DEFAULT_SETTINGS.defaultAllowMemberQueue,
         defaultIsPublic: DEFAULT_SETTINGS.defaultIsPublic,
         sensitiveWords: DEFAULT_SETTINGS.sensitiveWords.map((item) => ({ ...item })),
+        userAgreement: { zh: DEFAULT_USER_AGREEMENT.zh, en: DEFAULT_USER_AGREEMENT.en },
+        userAgreementUpdatedAt: null,
     };
+}
+
+/**
+ * Validate a userAgreement patch and merge it over the current agreement.
+ * Missing zh/en keys keep the current text; an empty string resets that
+ * language back to the built-in default text.
+ */
+function mergeUserAgreementPatch(input, current) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new SettingsError('userAgreement must be an object with optional zh/en strings');
+    }
+    const merged = { zh: current.zh, en: current.en };
+    for (const lang of ['zh', 'en']) {
+        if (!(lang in input)) continue;
+        const text = input[lang];
+        if (typeof text !== 'string') {
+            throw new SettingsError(`userAgreement.${lang} must be a string`);
+        }
+        if (text.length > USER_AGREEMENT_MAX_CHARS) {
+            throw new SettingsError(
+                `userAgreement.${lang} is too long (max ${USER_AGREEMENT_MAX_CHARS} chars)`,
+                'payload-too-large',
+            );
+        }
+        merged[lang] = text === '' ? DEFAULT_USER_AGREEMENT[lang] : text;
+    }
+    return merged;
 }
 
 function normalizeSensitiveWords(input) {
@@ -224,6 +278,19 @@ function mapLoadedSettings(stored) {
             merged.sensitiveWords = defaults.sensitiveWords;
         }
     }
+    if (stored.userAgreement && typeof stored.userAgreement === 'object' && !Array.isArray(stored.userAgreement)) {
+        const agreement = { ...defaults.userAgreement };
+        for (const lang of ['zh', 'en']) {
+            const text = stored.userAgreement[lang];
+            if (typeof text === 'string' && text && text.length <= USER_AGREEMENT_MAX_CHARS) agreement[lang] = text;
+        }
+        merged.userAgreement = agreement;
+    }
+    if (typeof stored.userAgreementUpdatedAt === 'number'
+        && Number.isFinite(stored.userAgreementUpdatedAt)
+        && stored.userAgreementUpdatedAt >= 0) {
+        merged.userAgreementUpdatedAt = stored.userAgreementUpdatedAt;
+    }
     return merged;
 }
 
@@ -292,6 +359,15 @@ export function createSettings({ db, config, log } = {}) {
         }
         if ('sensitiveWords' in patch) {
             next.sensitiveWords = normalizeSensitiveWords(patch.sensitiveWords);
+        }
+        if ('userAgreement' in patch) {
+            const agreement = mergeUserAgreementPatch(patch.userAgreement, next.userAgreement);
+            // Record when the agreement content actually changed (empty strings
+            // resetting a language back to the default count as a change).
+            if (agreement.zh !== next.userAgreement.zh || agreement.en !== next.userAgreement.en) {
+                next.userAgreementUpdatedAt = Date.now();
+            }
+            next.userAgreement = agreement;
         }
         state = next;
         persist();

@@ -27,6 +27,7 @@ const ADMIN_CSP = [
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACKUP_NAME_PATTERN = /^canopy-[\w.-]+\.sqlite$/;
 const ANNOUNCEMENT_MAX = LIMITS.ANNOUNCEMENT_MAX || 500;
+const USER_AGREEMENT_MAX = LIMITS.AGREEMENT_MAX || LIMITS.USER_AGREEMENT_MAX || 10000;
 const ANNOUNCEMENT_ACTIVE_COLUMNS = ['active', 'is_active', 'enabled'];
 const ANNOUNCEMENT_CREATOR_COLUMNS = ['created_by', 'admin_id', 'created_by_id', 'creator_id'];
 const TEMP_PASSWORD_LENGTH = 12;
@@ -2134,6 +2135,14 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
                 .filter((item) => item && typeof item === 'object' && typeof item.word === 'string')
                 .map((item) => ({ word: item.word, action: item.action === 'mask' ? 'mask' : 'block' }))
             : [];
+        const agreement = value.userAgreement && typeof value.userAgreement === 'object' && !Array.isArray(value.userAgreement)
+            ? value.userAgreement
+            : {};
+        const agreementDefaults = DEFAULT_SETTINGS.userAgreement
+            && typeof DEFAULT_SETTINGS.userAgreement === 'object'
+            && !Array.isArray(DEFAULT_SETTINGS.userAgreement)
+            ? DEFAULT_SETTINGS.userAgreement
+            : {};
         return {
             registrationOpen: value.registrationOpen !== undefined ? Boolean(value.registrationOpen) : DEFAULT_SETTINGS.registrationOpen,
             defaultMaxMembers: Number.isInteger(Number(value.defaultMaxMembers))
@@ -2147,6 +2156,18 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
                 : DEFAULT_SETTINGS.defaultAllowMemberQueue,
             defaultIsPublic: value.defaultIsPublic !== undefined ? Boolean(value.defaultIsPublic) : DEFAULT_SETTINGS.defaultIsPublic,
             sensitiveWords,
+            userAgreement: {
+                zh: typeof agreement.zh === 'string'
+                    ? agreement.zh
+                    : (typeof agreementDefaults.zh === 'string' ? agreementDefaults.zh : ''),
+                en: typeof agreement.en === 'string'
+                    ? agreement.en
+                    : (typeof agreementDefaults.en === 'string' ? agreementDefaults.en : ''),
+            },
+            userAgreementUpdatedAt: typeof value.userAgreementUpdatedAt === 'number'
+                && Number.isFinite(value.userAgreementUpdatedAt)
+                ? value.userAgreementUpdatedAt
+                : null,
         };
     }
 
@@ -2172,6 +2193,18 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
         return normalizeSettingsObject({ ...DEFAULT_SETTINGS });
     }
 
+    function readSettingsUpdatedAt() {
+        try {
+            const info = getTableInfo('settings');
+            if (!info || !info.columns.has('updated_at')) return null;
+            const row = d.prepare("SELECT updated_at FROM settings WHERE key = 'server_config'").get();
+            const value = row ? Number(row.updated_at) : NaN;
+            return Number.isFinite(value) && value > 0 ? value : null;
+        } catch {
+            return null;
+        }
+    }
+
     function configView() {
         const value = readSettingsObject();
         const adminIps = Array.isArray(cfg.adminIps)
@@ -2184,11 +2217,13 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
             : typeof cfg.admins === 'string'
                 ? cfg.admins.split(',').map((item) => item.trim()).filter(Boolean)
                 : [];
+        const updatedAt = readSettingsUpdatedAt();
         return {
             ...value,
             adminIps,
             admins,
             publicUrl: cfg.publicUrl || '',
+            ...(updatedAt !== null ? { configUpdatedAt: updatedAt } : {}),
         };
     }
 
@@ -2208,7 +2243,13 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
             }
             return;
         }
-        const merged = { ...readSettingsObject(), ...patch };
+        const current = readSettingsObject();
+        const merged = { ...current, ...patch };
+        if (patch.userAgreement) {
+            // per-language merge: a partial patch (e.g. {zh}) must not drop the other language
+            merged.userAgreement = { ...current.userAgreement, ...patch.userAgreement };
+            merged.userAgreementUpdatedAt = Date.now();
+        }
         const settingsInfo = getTableInfo('settings');
         if (settingsInfo && settingsInfo.columns.has('updated_at')) {
             const now = Date.now();
@@ -2271,6 +2312,25 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
                 normalized.push({ word, action: entry.action });
             }
             patch.sensitiveWords = normalized;
+        }
+        if (has('userAgreement')) {
+            const raw = body.userAgreement;
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+                return errorResponse(400, 'invalid-arguments', 'userAgreement must be an object');
+            }
+            const agreement = {};
+            for (const lang of ['zh', 'en']) {
+                if (!Object.prototype.hasOwnProperty.call(raw, lang)) continue;
+                if (raw[lang] === undefined || raw[lang] === null) continue;
+                if (typeof raw[lang] !== 'string') {
+                    return errorResponse(400, 'invalid-arguments', `userAgreement.${lang} must be a string`);
+                }
+                if (raw[lang].length > USER_AGREEMENT_MAX) {
+                    return errorResponse(400, 'invalid-arguments', `userAgreement.${lang} must be at most ${USER_AGREEMENT_MAX} characters`);
+                }
+                agreement[lang] = raw[lang];
+            }
+            if (Object.keys(agreement).length) patch.userAgreement = agreement;
         }
         const keys = Object.keys(patch);
         if (!keys.length) return okResponse(configResponse());

@@ -249,6 +249,8 @@ Auth: `Authorization: Bearer <token>` or `?token=<token>`. Body limit default 32
 - `POST /api/login { username, password }` → `{ ok:true, token, user }`
 - `GET /api/rooms/:id/cover` / `GET /api/room-covers/:roomId` → uploaded room cover image bytes
 - `GET /api/avatars/:userId` → image bytes (`image/png|jpeg|webp`), 404 if none.
+- `GET /api/agreement` → `{ ok:true, agreement:{ zh, en }, updatedAt }` — the server's
+  User Agreement (public, no auth); admins edit it via `PATCH /api/admin/config { userAgreement:{zh?,en?} }`.
 
 ### Authenticated
 
@@ -374,7 +376,7 @@ Every mutation writes an `admin_audit` row.
 - `DELETE /api/admin/messages/:id?type=chat|dm`
 - `GET /api/admin/avatars` (users with avatars) / `DELETE /api/admin/avatars/:userId`
 - `GET /api/admin/announcements` / `POST /api/admin/announcement { text, expiresAt? }` / `POST /api/admin/announcement/disable`
-- `GET /api/admin/config` / `PATCH /api/admin/config { registrationOpen?, defaultMaxMembers?, defaultAllowMemberPlayback?, defaultAllowMemberQueue?, defaultIsPublic?, sensitiveWords?: [{ word, action:"block"|"mask" }] }`
+- `GET /api/admin/config` / `PATCH /api/admin/config { registrationOpen?, defaultMaxMembers?, defaultAllowMemberPlayback?, defaultAllowMemberQueue?, defaultIsPublic?, userAgreement?: {zh?, en?}, sensitiveWords?: [{ word, action:"block"|"mask" }] }`
 - `GET /api/admin/logs?limit=100`
 - `GET /api/admin/audit?limit=&action=&adminId=`
 - `GET /api/admin/ips` / `POST /api/admin/ips { cidr, reason?, expiresAt? }` / `DELETE /api/admin/ips/:id`
@@ -418,6 +420,7 @@ authoritative snapshot cache. RPC names must match `/^[a-zA-Z0-9][a-zA-Z0-9._-]*
   `together.dm.send`, `together.dm.history`, `together.dm.read`
 - Playlists/history: `together.playlists.list`, `together.playlists.create`,
   `together.playlists.update`, `together.playlists.delete`, `together.history`
+- Agreement: `together.agreement` → `{ ok:true, agreement:{zh,en}, updatedAt, source:'server'|'default' }`
 - Settings: `together.settings.autoRejoin { enabled }`, `together.settings.offset { seconds }`,
   `together.settings.sound { enabled }`
 - From renderer bridge to main: `together.playback.anchor { song, state, position, duration, loopMode }`,
