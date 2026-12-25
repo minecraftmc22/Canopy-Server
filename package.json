@@ -1,6 +1,6 @@
 {
   "name": "canopy-server",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Canopy Server — accounts, friend rooms, shared queue and playback sync for Folia's JES Listen Together",
   "private": true,
   "type": "module",

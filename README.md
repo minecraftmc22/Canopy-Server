@@ -75,7 +75,7 @@ $env:CANOPY_NEW_ADMIN_PASSWORD = 'adminpassword'; node src/server.mjs create-adm
 
 ```bash
 curl http://127.0.0.1:8787/api/health
-# {"ok":true,"service":"canopy","version":"1.0.3","serverTime":...}
+# {"ok":true,"service":"canopy","version":"1.0.4","serverTime":...}
 ```
 
 **首次打开管理面板**（`http://127.0.0.1:8787/admin`）时，如果服务器里还没有任何账号，页面会直接进入**初始化界面**：填写管理员用户名 / 昵称 / 密码创建第一个管理员并自动登录（配置了 `CANOPY_ADMINS` 时用户名需是列表之一）。一旦已有普通用户，网页初始化会自动关闭（防抢注），此时只能用 `create-admin` 命令创建管理员。
@@ -97,6 +97,20 @@ curl http://127.0.0.1:8787/api/health
 | `CANOPY_MAX_ACTIVE_ROOMS` | `500` | 全服同时开放的房间总数上限，达到后拒绝新建房间。 |
 
 ## Docker 与 docker-compose
+
+### 直接使用 Docker Hub 镜像
+
+镜像由 GitHub Actions 自动构建并推送到 [`minecraftmc22/canopy-server`](https://hub.docker.com/r/minecraftmc22/canopy-server)（`linux/amd64` 与 `linux/arm64`）：
+
+```bash
+docker run -d --name canopy-server   -p 8787:8787   -v canopy-data:/data   -e CANOPY_ADMINS=admin   minecraftmc22/canopy-server:latest
+```
+
+- 标签：`main` 分支推送更新 `latest` 与 `edge`；打 `vX.Y.Z` tag 更新 `X.Y.Z`、`X.Y`、`latest`（多架构镜像）。
+- 容器内以 uid `1000`（`node`）运行，数据目录 `/data`；用上面命名卷最省事（若挂宿主机目录，参考下面的权限提示）。
+- 创建管理员：`docker exec canopy-server sh -c 'CANOPY_NEW_ADMIN_PASSWORD=... node src/server.mjs create-admin admin'`，随后打开 `http://<主机>:8787/admin`。
+
+### 使用 Compose（本地构建）
 
 使用 Compose（推荐）：
 
