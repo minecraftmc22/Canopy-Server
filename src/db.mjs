@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS room_members (
 );
 CREATE INDEX IF NOT EXISTS idx_room_members_user ON room_members(user_id);
 
+CREATE TABLE IF NOT EXISTS room_member_perms (
+    room_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    can_playback INTEGER NOT NULL DEFAULT 0,
+    can_queue INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (room_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS room_mutes (
     room_id TEXT NOT NULL,
     user_id TEXT NOT NULL,

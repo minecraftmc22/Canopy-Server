@@ -162,7 +162,8 @@ Public `room` shape (never contains password/hash):
 }
 ```
 
-- `members`: `[{ id, username, nickname, avatar, online, isHost, muted }]`
+- `members`: `[{ id, username, nickname, avatar, online, isHost, muted, playbackPermission, queuePermission }]`
+  (`playbackPermission` / `queuePermission` are per-member overrides granted by the host, default false)
 - `queue` item: `{ id, song, addedBy: { id, nickname }, addedAt }`
 - `favorites` item: `{ songKey, song, addedBy: { id, nickname }, addedAt }`
 - `chat message`: `{ id, roomId, userId, nickname, kind: "user" | "system", text, createdAt, deletedAt? }`
@@ -210,8 +211,15 @@ Host lifecycle:
 Permissions:
 - Host always allowed.
 - `allowMemberPlayback`: controls `playback.command` (play/pause/seek/next/previous/
-  loop/shuffle) and `queue.play`.
-- `allowMemberQueue`: controls `queue.add/remove/move/replace/applyPlaylist`.
+  loop/shuffle) and `queue.play` for every member by default.
+- `allowMemberQueue`: controls `queue.add/remove/move/replace/applyPlaylist` for every
+  member by default.
+- Per-member overrides (host grants/revokes with `room.permissions`): a member with
+  `playbackPermission: true` may control playback and `queue.play` even when
+  `allowMemberPlayback` is off; a member with `queuePermission: true` may edit the queue
+  (`add/remove/move/replace/applyPlaylist`) even when `allowMemberQueue` is off. Overrides
+  are additive (they never remove permissions granted by the room-wide switches) and are
+  cleared when the member leaves / is kicked / banned / deleted.
 - Members can always: chat (subject to mute/slow mode/sensitive words), toggle
   favorites, view room, read favorites/lyrics, send DM (subject to rules).
 - `room.settings`, `room.transferHost`, `room.kick`, `room.mute`, `room.invite`,
@@ -327,6 +335,7 @@ Frame size max 1 MB; JSON only; malformed JSON → `error { error:"invalid-argum
 - `room.transferHost { userId, requestId? }`
 - `room.kick { userId, ban?, requestId? }`
 - `room.mute { userId, muted, requestId? }`
+- `room.permissions { userId, playback?, queue?, requestId? }` (host only; sets a member's per-member overrides, each boolean optional; broadcasts `room.members`)
 - `room.invite { userId, requestId? }` (host only; adds `room_invites`, pushes `room.invite` to friend)
 - `join.respond { requestId, accept }` (host only)
 - `room.favorite.toggle { song, requestId? }` → broadcast `room.favorites`; error `invalid-song` if invalid.
@@ -417,7 +426,7 @@ authoritative snapshot cache. RPC names must match `/^[a-zA-Z0-9][a-zA-Z0-9._-]*
 - Rooms: `together.rooms.public`, `together.rooms.history`, `together.rooms.create`,
   `together.rooms.join`, `together.rooms.leave`, `together.rooms.settings`,
   `together.rooms.transferHost`, `together.rooms.kick`, `together.rooms.mute`,
-  `together.rooms.invite`, `together.rooms.respondJoin`, `together.rooms.uploadCover`
+  `together.rooms.invite`, `together.rooms.permissions`, `together.rooms.respondJoin`, `together.rooms.uploadCover`
 - Queue: `together.queue.add`, `together.queue.remove`, `together.queue.move`,
   `together.queue.play`, `together.queue.replace`, `together.queue.applyPlaylist`
 - Favorites/lyrics: `together.favorites.toggle`, `together.lyrics.get`

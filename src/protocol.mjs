@@ -79,7 +79,7 @@ export const SERVER_KINDS = Object.freeze([
 /** Client -> server WS frame types. */
 export const CLIENT_TYPES = Object.freeze([
     'room.create', 'room.join', 'room.leave', 'room.settings', 'room.transferHost',
-    'room.kick', 'room.mute', 'room.invite', 'join.respond', 'room.favorite.toggle',
+    'room.kick', 'room.mute', 'room.invite', 'room.permissions', 'join.respond', 'room.favorite.toggle',
     'queue.add', 'queue.remove', 'queue.move', 'queue.play', 'queue.replace',
     'queue.applyPlaylist', 'playback.command', 'playback.anchor', 'lyrics.push',
     'lyrics.get', 'chat.send', 'dm.send', 'dm.history', 'dm.read', 'ping',

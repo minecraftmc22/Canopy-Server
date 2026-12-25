@@ -869,3 +869,191 @@ test('play history and listen sessions', async () => {
         await ctx.stop();
     }
 });
+
+test('per-member permission overrides: grant/revoke playback and queue, cleanup on leave/kick', async () => {
+    const ctx = await startTestServer();
+    try {
+        const host = await registerUser(ctx.url, 'host', 'password123');
+        const member = await registerUser(ctx.url, 'member', 'password123');
+        const other = await registerUser(ctx.url, 'other', 'password123');
+        const hostWs = await ctx.connect(host.token);
+        const memberWs = await ctx.connect(member.token);
+        const otherWs = await ctx.connect(other.token);
+        try {
+            await hostWs.waitFor('hello');
+            await memberWs.waitFor('hello');
+            await otherWs.waitFor('hello');
+            const snapshot = await createRoomWs(hostWs, {
+                title: 'Override Room',
+                allowMemberPlayback: false,
+                allowMemberQueue: false,
+            });
+            const room = snapshot.room;
+            assert.equal(room.allowMemberPlayback, false);
+            assert.equal(room.allowMemberQueue, false);
+            await joinRoomWs(memberWs, room.code);
+            await joinRoomWs(otherWs, room.code);
+
+            const s1 = makeSong('ov1');
+            const s2 = makeSong('ov2');
+
+            // Defaults: no overrides, and both room-wide switches are off.
+            const initialMembers = await hostWs.waitFor(
+                (frame) => frame.kind === 'room.members' && frame.members.some((m) => m.id === member.user.id),
+            );
+            const initialMember = initialMembers.members.find((m) => m.id === member.user.id);
+            assert.equal(initialMember.playbackPermission, false);
+            assert.equal(initialMember.queuePermission, false);
+
+            await sendExpectWsError(memberWs, { type: 'queue.add', song: s1 }, 'queue-not-allowed');
+            await sendExpectWsError(memberWs, { type: 'playback.command', action: 'pause' }, 'playback-not-allowed');
+            await sendExpectWsError(memberWs, { type: 'queue.play', itemId: 'q_x' }, 'playback-not-allowed');
+            // Members cannot grant overrides.
+            await sendExpectWsError(
+                memberWs,
+                { type: 'room.permissions', userId: other.user.id, playback: true },
+                'not-host',
+            );
+            // Host cannot target self, non-members, or non-boolean flags.
+            await sendExpectWsError(
+                hostWs,
+                { type: 'room.permissions', userId: host.user.id, playback: true },
+                ['invalid-arguments', 'forbidden'],
+            );
+            await sendExpectWsError(
+                hostWs,
+                { type: 'room.permissions', userId: 'u_missing', playback: true },
+                ['not-member', 'not-found'],
+            );
+            await sendExpectWsError(
+                hostWs,
+                { type: 'room.permissions', userId: member.user.id, playback: 'yes' },
+                'invalid-arguments',
+            );
+            await sendExpectWsError(
+                hostWs,
+                { type: 'room.permissions', userId: member.user.id, queue: 1 },
+                'invalid-arguments',
+            );
+
+            hostWs.drain();
+            hostWs.send({ type: 'queue.add', song: s1 });
+            const hostQueue = await hostWs.waitFor(
+                (frame) => frame.kind === 'room.queue' && frame.queue.length === 1,
+            );
+            const itemId = hostQueue.queue[0].id;
+            memberWs.drain();
+
+            // Grant playback only: broadcast carries playbackPermission, queue remains false.
+            hostWs.drain();
+            hostWs.send({ type: 'room.permissions', userId: member.user.id, playback: true });
+            const grantedPlayback = await memberWs.waitFor(
+                (frame) => frame.kind === 'room.members'
+                    && frame.members.some((m) => m.id === member.user.id && m.playbackPermission === true),
+            );
+            const memberAfterGrant = grantedPlayback.members.find((m) => m.id === member.user.id);
+            assert.equal(memberAfterGrant.playbackPermission, true);
+            assert.equal(memberAfterGrant.queuePermission, false);
+
+            hostWs.drain();
+            memberWs.send({ type: 'playback.command', action: 'pause', requestId: 'perm-pause' });
+            const forwardedPause = await hostWs.waitFor(
+                (frame) => frame.kind === 'playback.command'
+                    && frame.action === 'pause'
+                    && frame.fromUserId === member.user.id,
+            );
+            assert.equal(forwardedPause.requestId, 'perm-pause');
+
+            hostWs.drain();
+            memberWs.send({ type: 'queue.play', itemId });
+            const forwardedPlay = await hostWs.waitFor(
+                (frame) => frame.kind === 'playback.command'
+                    && frame.action === 'playQueue'
+                    && frame.itemId === itemId,
+            );
+            assert.equal(forwardedPlay.fromUserId, member.user.id);
+
+            // Playback override does not grant queue editing, and other members stay denied.
+            await sendExpectWsError(memberWs, { type: 'queue.add', song: s2 }, 'queue-not-allowed');
+            await sendExpectWsError(otherWs, { type: 'playback.command', action: 'pause' }, 'playback-not-allowed');
+
+            // Grant queue (omitted playback keeps the existing override).
+            hostWs.drain();
+            hostWs.send({ type: 'room.permissions', userId: member.user.id, queue: true });
+            const grantedQueue = await memberWs.waitFor(
+                (frame) => frame.kind === 'room.members'
+                    && frame.members.some((m) => m.id === member.user.id && m.queuePermission === true),
+            );
+            const memberWithQueue = grantedQueue.members.find((m) => m.id === member.user.id);
+            assert.equal(memberWithQueue.playbackPermission, true);
+            assert.equal(memberWithQueue.queuePermission, true);
+
+            memberWs.drain();
+            memberWs.send({ type: 'queue.add', song: s2 });
+            const memberAdded = await memberWs.waitFor(
+                (frame) => frame.kind === 'room.queue' && frame.queue.length === 2,
+            );
+            const addedItem = memberAdded.queue.find((item) => item.song.id === 'ov2');
+            assert.ok(addedItem);
+            memberWs.drain();
+            memberWs.send({ type: 'queue.remove', itemId: addedItem.id });
+            const memberRemoved = await memberWs.waitFor(
+                (frame) => frame.kind === 'room.queue' && frame.queue.length === 1,
+            );
+            assert.deepEqual(queueSongIds(memberRemoved.queue), ['ov1']);
+
+            // Revoke both: room.members reports false and operations are denied again.
+            hostWs.drain();
+            hostWs.send({ type: 'room.permissions', userId: member.user.id, playback: false, queue: false });
+            const revoked = await memberWs.waitFor(
+                (frame) => frame.kind === 'room.members'
+                    && frame.members.some((m) => m.id === member.user.id
+                        && m.playbackPermission === false && m.queuePermission === false),
+            );
+            assert.ok(revoked);
+            await sendExpectWsError(memberWs, { type: 'playback.command', action: 'pause' }, 'playback-not-allowed');
+            await sendExpectWsError(memberWs, { type: 'queue.add', song: s2 }, 'queue-not-allowed');
+
+            // Leaving clears overrides: rejoining is denied until granted again.
+            hostWs.drain();
+            hostWs.send({ type: 'room.permissions', userId: member.user.id, playback: true, queue: true });
+            await memberWs.waitFor(
+                (frame) => frame.kind === 'room.members'
+                    && frame.members.some((m) => m.id === member.user.id
+                        && m.playbackPermission === true && m.queuePermission === true),
+            );
+            hostWs.drain();
+            memberWs.drain();
+            memberWs.send({ type: 'room.leave' });
+            await hostWs.waitFor(
+                (frame) => frame.kind === 'room.members' && !frame.members.some((m) => m.id === member.user.id),
+            );
+            const rejoined = await joinRoomWs(memberWs, room.code);
+            const rejoinedMember = rejoined.members.find((m) => m.id === member.user.id);
+            assert.equal(rejoinedMember.playbackPermission, false);
+            assert.equal(rejoinedMember.queuePermission, false);
+            await sendExpectWsError(memberWs, { type: 'playback.command', action: 'pause' }, 'playback-not-allowed');
+
+            // Kick also clears overrides.
+            hostWs.drain();
+            hostWs.send({ type: 'room.permissions', userId: member.user.id, playback: true });
+            await memberWs.waitFor(
+                (frame) => frame.kind === 'room.members'
+                    && frame.members.some((m) => m.id === member.user.id && m.playbackPermission === true),
+            );
+            memberWs.drain();
+            hostWs.send({ type: 'room.kick', userId: member.user.id, ban: false });
+            await memberWs.waitFor('kicked');
+            const rejoinedAfterKick = await joinRoomWs(memberWs, room.code);
+            const kickedRejoined = rejoinedAfterKick.members.find((m) => m.id === member.user.id);
+            assert.equal(kickedRejoined.playbackPermission, false);
+            await sendExpectWsError(memberWs, { type: 'playback.command', action: 'pause' }, 'playback-not-allowed');
+        } finally {
+            hostWs.close();
+            memberWs.close();
+            otherWs.close();
+        }
+    } finally {
+        await ctx.stop();
+    }
+});

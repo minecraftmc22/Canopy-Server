@@ -270,9 +270,11 @@ export function createRooms({
     const listMembersForRow = (row) => {
         const rows = db.prepare(
             'SELECT m.user_id, m.joined_at, u.username, u.nickname, u.avatar, '
-            + 'CASE WHEN mt.user_id IS NOT NULL THEN 1 ELSE 0 END AS muted '
+            + 'CASE WHEN mt.user_id IS NOT NULL THEN 1 ELSE 0 END AS muted, '
+            + 'COALESCE(mp.can_playback, 0) AS can_playback, COALESCE(mp.can_queue, 0) AS can_queue '
             + 'FROM room_members m JOIN users u ON u.id = m.user_id '
             + 'LEFT JOIN room_mutes mt ON mt.room_id = m.room_id AND mt.user_id = m.user_id '
+            + 'LEFT JOIN room_member_perms mp ON mp.room_id = m.room_id AND mp.user_id = m.user_id '
             + 'WHERE m.room_id = ? ORDER BY m.joined_at ASC, m.user_id ASC',
         ).all(row.id);
         return rows.map((member) => ({
@@ -283,6 +285,8 @@ export function createRooms({
             online: isOnline(member.user_id),
             isHost: member.user_id === row.host_id,
             muted: !!member.muted,
+            playbackPermission: !!member.can_playback,
+            queuePermission: !!member.can_queue,
         }));
     };
 
@@ -646,6 +650,7 @@ export function createRooms({
             db.prepare('UPDATE listen_sessions SET left_at = ? WHERE room_id = ? AND left_at IS NULL').run(now, roomId);
             db.prepare("UPDATE join_requests SET status = 'rejected', responded_at = ? WHERE room_id = ? AND status = 'pending'")
                 .run(now, roomId);
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ?').run(roomId);
         });
         removeCoverFiles(roomId);
         const runtime = runtimes.get(roomId);
@@ -667,6 +672,7 @@ export function createRooms({
     const transferHostInternal = (row, newHostId, reason = 'host-transferred') => {
         const now = Date.now();
         db.prepare('UPDATE rooms SET host_id = ?, updated_at = ? WHERE id = ?').run(newHostId, now, row.id);
+        db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(row.id, newHostId);
         clearGraceTimer(row.id);
         const updated = getRoomRow(row.id);
         broadcastRoomMembers(row.id);
@@ -744,6 +750,7 @@ export function createRooms({
         transaction(db, () => {
             db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, targetUserId);
             db.prepare('DELETE FROM room_mutes WHERE room_id = ? AND user_id = ?').run(roomId, targetUserId);
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(roomId, targetUserId);
             db.prepare('UPDATE listen_sessions SET left_at = ? WHERE room_id = ? AND user_id = ? AND left_at IS NULL')
                 .run(now, roomId, targetUserId);
             if (ban) {
@@ -762,6 +769,7 @@ export function createRooms({
                 return { ok: true };
             }
             db.prepare('UPDATE rooms SET host_id = ?, updated_at = ? WHERE id = ?').run(newHostId, now, roomId);
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(roomId, newHostId);
             clearGraceTimer(roomId);
             broadcastRoomMembers(roomId);
             if (targetNick) addSystemMessage(roomId, `${targetNick} 已被移出房间`, now);
@@ -1089,6 +1097,7 @@ export function createRooms({
         transaction(db, () => {
             db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, userId);
             db.prepare('DELETE FROM room_mutes WHERE room_id = ? AND user_id = ?').run(roomId, userId);
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(roomId, userId);
             db.prepare('UPDATE listen_sessions SET left_at = ? WHERE room_id = ? AND user_id = ? AND left_at IS NULL')
                 .run(now, roomId, userId);
         });
@@ -1100,6 +1109,7 @@ export function createRooms({
                 return { ok: true, roomId, closed: true };
             }
             db.prepare('UPDATE rooms SET host_id = ?, updated_at = ? WHERE id = ?').run(newHostId, now, roomId);
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(roomId, newHostId);
             clearGraceTimer(roomId);
             broadcastRoomMembers(roomId);
             if (nickname) addSystemMessage(roomId, `${nickname} 离开了房间`, now);
@@ -1241,6 +1251,36 @@ export function createRooms({
         return { ok: true };
     });
 
+    const setMemberPermissions = (hostId, payload) => result(() => {
+        const { roomId, row } = requireRoomForUser(hostId);
+        if (row.host_id !== hostId) throw new RoomError('not-host');
+        const body = payload && typeof payload === 'object' ? payload : {};
+        const targetId = body.userId;
+        if (typeof targetId !== 'string' || !targetId) throw new RoomError('invalid-arguments', 'userId is required');
+        if (body.playback !== undefined && typeof body.playback !== 'boolean') {
+            throw new RoomError('invalid-arguments', 'playback must be a boolean');
+        }
+        if (body.queue !== undefined && typeof body.queue !== 'boolean') {
+            throw new RoomError('invalid-arguments', 'queue must be a boolean');
+        }
+        if (targetId === hostId) throw new RoomError('invalid-arguments', 'Cannot set permissions for the host');
+        if (!isMember(roomId, targetId)) throw new RoomError('not-member');
+        const existing = getMemberPermRow(roomId, targetId);
+        const canPlayback = body.playback !== undefined ? body.playback : !!existing?.can_playback;
+        const canQueue = body.queue !== undefined ? body.queue : !!existing?.can_queue;
+        if (!canPlayback && !canQueue) {
+            db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(roomId, targetId);
+        } else {
+            db.prepare(
+                'INSERT INTO room_member_perms (room_id, user_id, can_playback, can_queue, updated_at) VALUES (?, ?, ?, ?, ?) '
+                + 'ON CONFLICT(room_id, user_id) DO UPDATE SET can_playback = excluded.can_playback, '
+                + 'can_queue = excluded.can_queue, updated_at = excluded.updated_at',
+            ).run(roomId, targetId, canPlayback ? 1 : 0, canQueue ? 1 : 0, Date.now());
+        }
+        broadcastRoomMembers(roomId);
+        return { ok: true };
+    });
+
     const inviteUser = (hostId, targetId) => result(() => {
         const { roomId, row } = requireRoomForUser(hostId);
         if (row.host_id !== hostId) throw new RoomError('not-host');
@@ -1272,14 +1312,24 @@ export function createRooms({
 
     // ------------------------------------------------------------- queue/favs
 
+    const getMemberPermRow = (roomId, userId) => db.prepare(
+        'SELECT can_playback, can_queue FROM room_member_perms WHERE room_id = ? AND user_id = ?',
+    ).get(roomId, userId);
+
     const requireQueuePermission = (row, userId) => {
         if (row.host_id === userId) return;
-        if (!row.allow_member_queue) throw new RoomError('queue-not-allowed');
+        if (row.allow_member_queue) return;
+        const override = getMemberPermRow(row.id, userId);
+        if (override?.can_queue) return;
+        throw new RoomError('queue-not-allowed');
     };
 
     const requirePlaybackPermission = (row, userId) => {
         if (row.host_id === userId) return;
-        if (!row.allow_member_playback) throw new RoomError('playback-not-allowed');
+        if (row.allow_member_playback) return;
+        const override = getMemberPermRow(row.id, userId);
+        if (override?.can_playback) return;
+        throw new RoomError('playback-not-allowed');
     };
 
     const makeQueueItem = (song, user) => ({
@@ -1877,6 +1927,10 @@ export function createRooms({
                     run(() => setMuted(userId, msg.userId, msg.muted));
                     return;
                 }
+                case 'room.permissions': {
+                    run(() => setMemberPermissions(userId, msg));
+                    return;
+                }
                 case 'room.invite': {
                     run(() => inviteUser(userId, msg.userId));
                     return;
@@ -2319,6 +2373,7 @@ export function createRooms({
             transaction(db, () => {
                 db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(row.id, userId);
                 db.prepare('DELETE FROM room_mutes WHERE room_id = ? AND user_id = ?').run(row.id, userId);
+                db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(row.id, userId);
                 db.prepare('UPDATE listen_sessions SET left_at = ? WHERE room_id = ? AND user_id = ? AND left_at IS NULL')
                     .run(now, row.id, userId);
             });
@@ -2330,6 +2385,7 @@ export function createRooms({
                     continue;
                 }
                 db.prepare('UPDATE rooms SET host_id = ?, updated_at = ? WHERE id = ?').run(newHostId, now, row.id);
+                db.prepare('DELETE FROM room_member_perms WHERE room_id = ? AND user_id = ?').run(row.id, newHostId);
                 const updated = getRoomRow(row.id);
                 broadcastRoomMembers(row.id);
                 broadcastRoom(row.id, {
