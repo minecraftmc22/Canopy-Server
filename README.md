@@ -26,6 +26,33 @@ Canopy-Server 是 JES（Folia 模组 [`Just-Enough-Setting`](https://github.com/
 - 无其他依赖，不需要 `npm install`。
 - 若要使用 Docker，需要 Docker 与 Docker Compose（可选）。
 
+## 下载与安装（GitHub Releases）
+
+打 `v*` tag（或手动触发 `Release packages` workflow）后，GitHub Release 会附带以下构建产物（工作流会校验 `package.json` 版本与 tag 一致）：
+
+| 平台 | 产物 | 说明 |
+| --- | --- | --- |
+| Windows 安装包 | `canopy-server-<版本>-win-setup.exe` | Inno Setup 安装包，自带 Node.js 22 运行时；开始菜单 / 桌面快捷方式启动，数据默认在 `%LOCALAPPDATA%\CanopyServer` |
+| Windows 便携版 | `canopy-server-<版本>-win-portable.zip` | 解压后双击 `scripts\start.bat`；自带 `runtime\node.exe` |
+| Ubuntu / Debian | `canopy-server_<版本>_amd64.deb` | `sudo dpkg -i` 安装；自带 Node.js 22 运行时与 systemd 服务 `canopy-server`（`/opt/canopy-server`、配置 `/etc/default/canopy-server`、数据 `/var/lib/canopy-server`） |
+| Linux 便携版 | `canopy-server-<版本>-linux-x64-portable.tar.gz` | 解压后 `./scripts/start.sh`；自带 `runtime/node` |
+| 校验 | `SHA256SUMS.txt` | 以上文件的 SHA-256 |
+
+安装包 / 便携版都保留在源码树里可以直接用的启动脚本：
+
+- **Windows**：`scripts\start.bat`（优先用自带的 `runtime\node.exe`，找不到时用系统 PATH 里的 `node`）；`CANOPY_DATA_DIR` 未设置时默认 `%LOCALAPPDATA%\CanopyServer`。
+- **Linux**：`scripts/start.sh`（优先 `runtime/node/bin/node`，否则系统 `node`）；`CANOPY_DATA_DIR` 未设置时默认程序目录下的 `data/`。
+
+deb 安装后常用命令：
+
+```bash
+sudo nano /etc/default/canopy-server          # 填 CANOPY_ADMINS 等
+sudo -u canopy CANOPY_DATA_DIR=/var/lib/canopy-server \
+  /opt/canopy-server/runtime/node/bin/node /opt/canopy-server/src/server.mjs create-admin admin
+sudo systemctl restart canopy-server
+systemctl status canopy-server
+```
+
 ## 快速开始（本地）
 
 ```bash

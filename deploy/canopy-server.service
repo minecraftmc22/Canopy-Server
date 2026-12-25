@@ -1,0 +1,24 @@
+[Unit]
+Description=Canopy Server (JES Listen Together server)
+Documentation=https://github.com/minecraftmc22/Canopy-Server
+After=network.target
+
+[Service]
+Type=simple
+User=canopy
+Group=canopy
+WorkingDirectory=/opt/canopy-server
+Environment=CANOPY_PORT=8787
+Environment=CANOPY_DATA_DIR=/var/lib/canopy-server
+EnvironmentFile=-/etc/default/canopy-server
+ExecStart=/opt/canopy-server/scripts/start.sh
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/canopy-server
+
+[Install]
+WantedBy=multi-user.target

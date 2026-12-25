@@ -1,0 +1,174 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without leading v (e.g. 1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $v = '${{ inputs.version }}' } else { $v = '${{ github.ref_name }}'.TrimStart('v') }
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($pkg.version -ne $v) { Write-Error "package.json version $($pkg.version) does not match release version $v"; exit 1 }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Assemble Windows portable bundle (with Node.js 22 runtime)
+        shell: pwsh
+        run: |
+          $index = Invoke-RestMethod 'https://nodejs.org/dist/index.json'
+          $nodeVer = ($index | Where-Object { $_.version -like 'v22.*' } | Select-Object -First 1).version
+          Write-Host "Bundling Node.js $nodeVer"
+          $zip = "node-$nodeVer-win-x64.zip"
+          Invoke-WebRequest "https://nodejs.org/dist/$nodeVer/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath node-extract -Force
+          $nodeDir = Get-ChildItem node-extract -Directory | Select-Object -First 1
+          $dir = "dist/portable"
+          New-Item -ItemType Directory -Force -Path $dir, "$dir/runtime" | Out-Null
+          Copy-Item src, package.json, LICENSE, README.md, docs, scripts, deploy -Destination $dir -Recurse -Force
+          Copy-Item "$($nodeDir.FullName)/node.exe" "$dir/runtime/node.exe"
+          Copy-Item "$($nodeDir.FullName)/LICENSE" "$dir/runtime/NODE-LICENSE"
+          Copy-Item LICENSE "$dir/LICENSE"
+          Compress-Archive -Path "$dir/*" -DestinationPath "dist/canopy-server-${{ steps.ver.outputs.version }}-win-portable.zip" -Force
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { Write-Error 'ISCC.exe not found'; exit 1 }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "packaging\windows\canopy.iss"
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/canopy-server-*-win-setup.exe
+            dist/canopy-server-*-win-portable.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          PKG_VERSION="$(python3 -c "import json; print(json.load(open('package.json'))['version'])")"
+          if [ "$PKG_VERSION" != "$VERSION" ]; then
+            echo "package.json version $PKG_VERSION != release version $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Bundle Node.js 22 runtime and build .deb + portable tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_VER="$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c "import json,sys; print(next(x['version'] for x in json.load(sys.stdin) if x['version'].startswith('v22.')))")"
+          echo "Bundling Node.js $NODE_VER"
+          TARBALL="node-${NODE_VER}-linux-x64.tar.xz"
+          curl -fsSLO "https://nodejs.org/dist/${NODE_VER}/${TARBALL}"
+          mkdir -p runtime/node
+          tar -xJf "$TARBALL" --strip-components=1 -C runtime/node
+          cp runtime/node/LICENSE runtime/node/NODE-LICENSE
+          chmod +x scripts/start.sh packaging/linux/build-deb.sh
+          bash packaging/linux/build-deb.sh "${{ steps.ver.outputs.version }}"
+
+          # 便携版 tar.gz（任意 x64 Linux 解压后 ./scripts/start.sh）
+          PORTABLE="dist/linux-portable"
+          mkdir -p "$PORTABLE/runtime"
+          cp -r src package.json LICENSE README.md docs scripts deploy "$PORTABLE/"
+          cp -r runtime/node "$PORTABLE/runtime/node"
+          chmod +x "$PORTABLE/scripts/start.sh"
+          tar -czf "dist/canopy-server-${{ steps.ver.outputs.version }}-linux-x64-portable.tar.gz" -C "$PORTABLE" .
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/canopy-server_*_amd64.deb
+            dist/canopy-server-*-linux-x64-portable.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/canopy-server-*-win-setup.exe
+            artifacts/canopy-server-*-win-portable.zip
+            artifacts/canopy-server_*_amd64.deb
+            artifacts/canopy-server-*-linux-x64-portable.tar.gz
+            artifacts/SHA256SUMS.txt
+          body: |
+            Canopy Server — Folia JES「一起听」服务端（账户 / 好友 / 房间 / 共享队列 / 播放同步 / 管理面板）。
+
+            ## 下载
+
+            | 平台 | 文件 | 说明 |
+            | --- | --- | --- |
+            | Windows 安装包 | `canopy-server-*-win-setup.exe` | 双击安装，自带 Node.js 22 运行时；开始菜单/桌面快捷方式启动；数据默认在 `%LOCALAPPDATA%\CanopyServer` |
+            | Windows 便携版 | `canopy-server-*-win-portable.zip` | 解压后运行 `scripts\start.bat`；自带 `runtime\node.exe` |
+            | Ubuntu/Debian | `canopy-server_*_amd64.deb` | `sudo dpkg -i` 安装，自带 Node.js 22 运行时与 systemd 服务 `canopy-server`；配置在 `/etc/default/canopy-server`，数据在 `/var/lib/canopy-server` |
+            | Linux 便携版 | `canopy-server-*-linux-x64-portable.tar.gz` | 解压后 `./scripts/start.sh` |
+
+            校验：`SHA256SUMS.txt`。
+
+            ## 首次启动
+
+            ```bash
+            # 创建管理员账号（用户名需在 CANOPY_ADMINS 中；密码从 stdin 或 CANOPY_NEW_ADMIN_PASSWORD 读取）
+            node src/server.mjs create-admin admin
+            CANOPY_ADMINS=admin node src/server.mjs
+            # 打开 http://127.0.0.1:8787/admin 管理，模组「一起听」里填服务器地址
+            ```
+
+            Docker 部署见仓库 README；协议契约见 `docs/protocol.md`。
+
+            ## 许可
+
+            本项目以 **AGPL-3.0** 发布（见 `LICENSE`）。分发包内附带的 Node.js 运行时保留其自身许可证（MIT，见 `runtime/NODE-LICENSE`）。
