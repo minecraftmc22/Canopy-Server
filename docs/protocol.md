@@ -211,11 +211,11 @@ Permissions:
 - Host always allowed.
 - `allowMemberPlayback`: controls `playback.command` (play/pause/seek/next/previous/
   loop/shuffle) and `queue.play`.
-- `allowMemberQueue`: controls `queue.add/remove/move/applyPlaylist`.
+- `allowMemberQueue`: controls `queue.add/remove/move/replace/applyPlaylist`.
 - Members can always: chat (subject to mute/slow mode/sensitive words), toggle
   favorites, view room, read favorites/lyrics, send DM (subject to rules).
 - `room.settings`, `room.transferHost`, `room.kick`, `room.mute`, `room.invite`,
-  `join.respond`, `queue.replace` are host-only.
+  `join.respond` are host-only.
 
 ## Error codes
 
@@ -335,7 +335,7 @@ Frame size max 1 MB; JSON only; malformed JSON → `error { error:"invalid-argum
 - `queue.remove { itemId, requestId? }`
 - `queue.move { itemId, toIndex, requestId? }` (`toIndex` is final 0-based index)
 - `queue.play { itemId, requestId? }` → server forwards `playback.command { action:"playQueue", itemId }` to host.
-- `queue.replace { songs, requestId? }` (host only; replaces whole room queue, validates each song, max `QUEUE_MAX`)
+- `queue.replace { songs, requestId? }` (host or member with `allow_member_queue`; replaces whole room queue, validates each song, max `QUEUE_MAX`; clients use it to sync local Folia playlist edits and room queue mirrors)
 - `queue.applyPlaylist { playlistId, requestId? }` → replaces room queue with playlist songs (permission as queue edit).
 - `playback.command { action:"play"|"pause"|"seek"|"next"|"previous"|"loop"|"shuffle", position?, mode?, requestId? }`
   - For host-originated commands the host executes locally itself; members send this to server.

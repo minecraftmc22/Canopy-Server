@@ -75,7 +75,7 @@ $env:CANOPY_NEW_ADMIN_PASSWORD = 'adminpassword'; node src/server.mjs create-adm
 
 ```bash
 curl http://127.0.0.1:8787/api/health
-# {"ok":true,"service":"canopy","version":"1.0.0","serverTime":...}
+# {"ok":true,"service":"canopy","version":"1.0.2","serverTime":...}
 ```
 
 **首次打开管理面板**（`http://127.0.0.1:8787/admin`）时，如果服务器里还没有任何账号，页面会直接进入**初始化界面**：填写管理员用户名 / 昵称 / 密码创建第一个管理员并自动登录（配置了 `CANOPY_ADMINS` 时用户名需是列表之一）。一旦已有普通用户，网页初始化会自动关闭（防抢注），此时只能用 `create-admin` 命令创建管理员。

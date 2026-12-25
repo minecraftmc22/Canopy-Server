@@ -1398,7 +1398,8 @@ export function createRooms({
 
     const queueReplace = (userId, songs) => result(() => {
         const { roomId, row, runtime } = requireRoomForUser(userId);
-        if (row.host_id !== userId) throw new RoomError('not-host');
+        // 房主始终可整队替换；普通成员受 allow_member_queue 控制（模组会把成员 Folia 播放列表的改动同步上来）。
+        requireQueuePermission(row, userId);
         const parsed = parseQueueSongs(songs);
         replaceQueueWithSongs(userId, runtime, roomId, parsed);
         return { ok: true };

@@ -107,11 +107,13 @@ test('queue add end/next, remove, move, replace, invalid songs and QUEUE_MAX', a
                 ['invalid-arguments', 'not-found'],
             );
 
-            // queue.replace is host-only.
-            await sendExpectWsError(
-                memberWs,
-                { type: 'queue.replace', songs: [s1] },
-                ['not-host', 'forbidden'],
+            // 允许成员编辑队列时，成员也能整队替换（模组把成员本地 Folia 播放列表的改动同步上来走这条）。
+            memberWs.drain();
+            memberWs.send({ type: 'queue.replace', songs: [s1] });
+            const memberReplacedOnce = await memberWs.waitFor('room.queue');
+            assert.deepEqual(queueSongIds(memberReplacedOnce.queue), ['s1']);
+            await hostWs.waitFor(
+                (frame) => frame.kind === 'room.queue' && frame.queue.length === 1 && frame.queue[0].song.id === 's1',
             );
 
             hostWs.drain();
@@ -253,7 +255,7 @@ test('permission matrix: allowMemberQueue, allowMemberPlayback and host-only act
             memberWs.drain();
             memberWs.send({ type: 'queue.add', song: s1 });
             const q = await memberWs.waitFor('room.queue');
-            const itemId = q.queue[0].id;
+            let itemId = q.queue[0].id;
 
             const playlist = await api(ctx.url, '/api/playlists', {
                 method: 'POST',
@@ -270,7 +272,11 @@ test('permission matrix: allowMemberQueue, allowMemberPlayback and host-only act
                 { type: 'playback.command', action: 'pause' },
                 'playback-not-allowed',
             );
-            await sendExpectWsError(memberWs, { type: 'queue.replace', songs: [s1] }, ['not-host', 'forbidden']);
+            memberWs.drain();
+            memberWs.send({ type: 'queue.replace', songs: [s2] });
+            const memberReplaced = await memberWs.waitFor('room.queue');
+            assert.deepEqual(queueSongIds(memberReplaced.queue), ['p2']);
+            itemId = memberReplaced.queue[0].id;
             await sendExpectWsError(memberWs, { type: 'playback.anchor', song: s1, state: 'playing' }, ['not-host', 'forbidden']);
 
             const hostOnly = [
@@ -334,17 +340,13 @@ test('permission matrix: allowMemberQueue, allowMemberPlayback and host-only act
                 { type: 'queue.applyPlaylist', playlistId },
                 'queue-not-allowed',
             );
-            await sendExpectWsError(
-                memberWs,
-                { type: 'queue.replace', songs: [s1] },
-                ['not-host', 'forbidden', 'queue-not-allowed'],
-            );
+            await sendExpectWsError(memberWs, { type: 'queue.replace', songs: [s1] }, 'queue-not-allowed');
 
             // Host is always allowed.
             hostWs.drain();
-            hostWs.send({ type: 'queue.add', song: s2 });
+            hostWs.send({ type: 'queue.add', song: s1 });
             const hostAdded = await hostWs.waitFor((frame) => frame.kind === 'room.queue' && frame.queue.length === 2);
-            assert.deepEqual(queueSongIds(hostAdded.queue), ['p1', 'p2']);
+            assert.deepEqual(queueSongIds(hostAdded.queue), ['p2', 'p1']);
             hostWs.drain();
             hostWs.send({ type: 'queue.replace', songs: [s1] });
             const hostReplaced = await hostWs.waitFor('room.queue');
