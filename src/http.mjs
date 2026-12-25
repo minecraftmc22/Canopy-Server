@@ -629,13 +629,22 @@ export function createHttpHandler(deps) {
                 return;
             }
 
-            // Public User Agreement (no auth): served even without the admin module.
+            // Public policy documents (no auth): served even without the admin module.
             if (method === 'GET' && pathname === '/api/agreement') {
                 const current = settings.get();
+                const userAgreement = { zh: current.userAgreement.zh, en: current.userAgreement.en };
                 sendJson(res, 200, {
                     ok: true,
-                    agreement: { zh: current.userAgreement.zh, en: current.userAgreement.en },
-                    updatedAt: current.userAgreementUpdatedAt ?? serverStartAt,
+                    userAgreement,
+                    privacyPolicy: { zh: current.privacyPolicy.zh, en: current.privacyPolicy.en },
+                    disclaimer: { zh: current.disclaimer.zh, en: current.disclaimer.en },
+                    updatedAt: {
+                        userAgreement: current.userAgreementUpdatedAt ?? serverStartAt,
+                        privacyPolicy: current.privacyPolicyUpdatedAt ?? serverStartAt,
+                        disclaimer: current.disclaimerUpdatedAt ?? serverStartAt,
+                    },
+                    // Legacy alias for old clients that only know the user agreement.
+                    agreement: userAgreement,
                 });
                 return;
             }

@@ -249,8 +249,7 @@ Auth: `Authorization: Bearer <token>` or `?token=<token>`. Body limit default 32
 - `POST /api/login { username, password }` → `{ ok:true, token, user }`
 - `GET /api/rooms/:id/cover` / `GET /api/room-covers/:roomId` → uploaded room cover image bytes
 - `GET /api/avatars/:userId` → image bytes (`image/png|jpeg|webp`), 404 if none.
-- `GET /api/agreement` → `{ ok:true, agreement:{ zh, en }, updatedAt }` — the server's
-  User Agreement (public, no auth); admins edit it via `PATCH /api/admin/config { userAgreement:{zh?,en?} }`.
+- `GET /api/agreement` → `{ ok:true, userAgreement:{zh,en}, privacyPolicy:{zh,en}, disclaimer:{zh,en}, updatedAt:{ userAgreement:<ms>, privacyPolicy:<ms>, disclaimer:<ms> } }` (legacy alias `agreement` = userAgreement) — the server's three policy documents (public, no auth); admins edit them via `PATCH /api/admin/config { userAgreement?:{zh?,en?}, privacyPolicy?:{zh?,en?}, disclaimer?:{zh?,en?} }`.
 
 ### Authenticated
 
@@ -376,7 +375,7 @@ Every mutation writes an `admin_audit` row.
 - `DELETE /api/admin/messages/:id?type=chat|dm`
 - `GET /api/admin/avatars` (users with avatars) / `DELETE /api/admin/avatars/:userId`
 - `GET /api/admin/announcements` / `POST /api/admin/announcement { text, expiresAt? }` / `POST /api/admin/announcement/disable`
-- `GET /api/admin/config` / `PATCH /api/admin/config { registrationOpen?, defaultMaxMembers?, defaultAllowMemberPlayback?, defaultAllowMemberQueue?, defaultIsPublic?, userAgreement?: {zh?, en?}, sensitiveWords?: [{ word, action:"block"|"mask" }] }`
+- `GET /api/admin/config` / `PATCH /api/admin/config { registrationOpen?, defaultMaxMembers?, defaultAllowMemberPlayback?, defaultAllowMemberQueue?, defaultIsPublic?, userAgreement?: {zh?, en?}, privacyPolicy?: {zh?, en?}, disclaimer?: {zh?, en?}, sensitiveWords?: [{ word, action:"block"|"mask" }] }`
 - `GET /api/admin/logs?limit=100`
 - `GET /api/admin/audit?limit=&action=&adminId=`
 - `GET /api/admin/ips` / `POST /api/admin/ips { cidr, reason?, expiresAt? }` / `DELETE /api/admin/ips/:id`
@@ -420,7 +419,12 @@ authoritative snapshot cache. RPC names must match `/^[a-zA-Z0-9][a-zA-Z0-9._-]*
   `together.dm.send`, `together.dm.history`, `together.dm.read`
 - Playlists/history: `together.playlists.list`, `together.playlists.create`,
   `together.playlists.update`, `together.playlists.delete`, `together.history`
-- Agreement: `together.agreement` → `{ ok:true, agreement:{zh,en}, updatedAt, source:'server'|'default' }`
+- Agreement: `together.agreement` → `{ ok:true, userAgreement:{zh,en}, privacyPolicy:{zh,en}, disclaimer:{zh,en}, updatedAt:{userAgreement,privacyPolicy,disclaimer}, source:'server'|'default' }` (legacy alias `agreement` = userAgreement)
+- Consent gate: `together.consent.get` → `{ ok:true, consent:<stored|null>, server:<policies snapshot> }`;
+  `together.consent.accept { userAgreementUpdatedAt, privacyPolicyUpdatedAt, disclaimerUpdatedAt }` → `{ ok:true, consent }`
+  (persisted per server URL in storage key `together.consent.v1`); `together.consent.revoke` → `{ ok:true }`.
+  The mod gates the whole「一起听」pane behind agreeing to all three documents; a stored record is
+  stale when any current `updatedAt` (server-sourced) differs from the stored one.
 - Settings: `together.settings.autoRejoin { enabled }`, `together.settings.offset { seconds }`,
   `together.settings.sound { enabled }`
 - From renderer bridge to main: `together.playback.anchor { song, state, position, duration, loopMode }`,

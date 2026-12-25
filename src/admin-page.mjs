@@ -490,6 +490,40 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
                     <span class="hint" id="agreement-updated"></span>
                 </div>
             </div>
+
+            <div class="card config-card" style="margin-top:16px">
+                <h2>隐私政策</h2>
+                <p class="hint">面向客户端展示的《隐私政策》，中文与英文各限 10000 字符；某一语言留空将恢复为内置默认文本。</p>
+                <label class="field">中文
+                    <textarea id="cfg-privacy-zh" maxlength="10000" placeholder="《隐私政策》中文内容" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-privacy-zh-count">0 / 10000</span>
+                </label>
+                <label class="field">English
+                    <textarea id="cfg-privacy-en" maxlength="10000" placeholder="Privacy Policy (English)" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-privacy-en-count">0 / 10000</span>
+                </label>
+                <div class="row" style="margin-top:14px">
+                    <button class="btn" id="privacy-save" type="button">保存隐私政策</button>
+                    <span class="hint" id="privacy-updated"></span>
+                </div>
+            </div>
+
+            <div class="card config-card" style="margin-top:16px">
+                <h2>免责声明</h2>
+                <p class="hint">面向客户端展示的《免责声明》，中文与英文各限 10000 字符；某一语言留空将恢复为内置默认文本。</p>
+                <label class="field">中文
+                    <textarea id="cfg-disclaimer-zh" maxlength="10000" placeholder="《免责声明》中文内容" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-disclaimer-zh-count">0 / 10000</span>
+                </label>
+                <label class="field">English
+                    <textarea id="cfg-disclaimer-en" maxlength="10000" placeholder="Disclaimer (English)" style="min-height:160px"></textarea>
+                    <span class="hint" id="cfg-disclaimer-en-count">0 / 10000</span>
+                </label>
+                <div class="row" style="margin-top:14px">
+                    <button class="btn" id="disclaimer-save" type="button">保存免责声明</button>
+                    <span class="hint" id="disclaimer-updated"></span>
+                </div>
+            </div>
         </section>
 
         <section id="tab-audit" class="tab-panel">
@@ -1684,24 +1718,35 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
 
     var AGREEMENT_MAX = 10000;
 
-    function agreementText(lang) {
-        var el = $('#cfg-agreement-' + lang);
+    // The three client-facing policy documents, each editable as { zh, en } text.
+    var POLICY_DOCS = [
+        { key: 'userAgreement', prefix: 'agreement', label: '用户协议' },
+        { key: 'privacyPolicy', prefix: 'privacy', label: '隐私政策' },
+        { key: 'disclaimer', prefix: 'disclaimer', label: '免责声明' }
+    ];
+
+    function policyText(prefix, lang) {
+        var el = $('#cfg-' + prefix + '-' + lang);
         return el ? el.value : '';
     }
 
-    function updateAgreementCounters() {
-        ['zh', 'en'].forEach(function (lang) {
-            var counter = $('#cfg-agreement-' + lang + '-count');
-            if (counter) counter.textContent = agreementText(lang).length + ' / ' + AGREEMENT_MAX;
+    function updatePolicyCounters() {
+        POLICY_DOCS.forEach(function (doc) {
+            ['zh', 'en'].forEach(function (lang) {
+                var counter = $('#cfg-' + doc.prefix + '-' + lang + '-count');
+                if (counter) counter.textContent = policyText(doc.prefix, lang).length + ' / ' + AGREEMENT_MAX;
+            });
         });
     }
 
-    function renderAgreementUpdated(cfg) {
-        var el = $('#agreement-updated');
-        if (!el) return;
-        var ts = cfg ? Number(cfg.userAgreementUpdatedAt) : NaN;
-        if (!isFinite(ts) || ts <= 0) ts = cfg ? Number(cfg.configUpdatedAt) : NaN;
-        el.textContent = isFinite(ts) && ts > 0 ? '服务器最近更新：' + fmtTime(ts) : '';
+    function renderPolicyUpdated(cfg) {
+        POLICY_DOCS.forEach(function (doc) {
+            var el = $('#' + doc.prefix + '-updated');
+            if (!el) return;
+            var ts = cfg ? Number(cfg[doc.key + 'UpdatedAt']) : NaN;
+            if (!isFinite(ts) || ts <= 0) ts = cfg ? Number(cfg.configUpdatedAt) : NaN;
+            el.textContent = isFinite(ts) && ts > 0 ? '服务器最近更新：' + fmtTime(ts) : '';
+        });
     }
 
     async function loadConfig() {
@@ -1717,13 +1762,15 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
             if (queue) queue.checked = Boolean(cfg.defaultAllowMemberQueue);
             var pub = $('#cfg-defaultIsPublic');
             if (pub) pub.checked = Boolean(cfg.defaultIsPublic);
-            var agreement = cfg.userAgreement && typeof cfg.userAgreement === 'object' ? cfg.userAgreement : {};
-            var zhEl = $('#cfg-agreement-zh');
-            if (zhEl) zhEl.value = typeof agreement.zh === 'string' ? agreement.zh : '';
-            var enEl = $('#cfg-agreement-en');
-            if (enEl) enEl.value = typeof agreement.en === 'string' ? agreement.en : '';
-            updateAgreementCounters();
-            renderAgreementUpdated(cfg);
+            POLICY_DOCS.forEach(function (doc) {
+                var docText = cfg[doc.key] && typeof cfg[doc.key] === 'object' ? cfg[doc.key] : {};
+                ['zh', 'en'].forEach(function (lang) {
+                    var el = $('#cfg-' + doc.prefix + '-' + lang);
+                    if (el) el.value = typeof docText[lang] === 'string' ? docText[lang] : '';
+                });
+            });
+            updatePolicyCounters();
+            renderPolicyUpdated(cfg);
             var extras = [];
             extras.push('管理员账号：' + ((cfg.admins && cfg.admins.length) ? cfg.admins.join(', ') : '未配置 CANOPY_ADMINS'));
             extras.push('管理员 IP 白名单：' + ((cfg.adminIps && cfg.adminIps.length) ? cfg.adminIps.join(', ') : '未限制'));
@@ -1761,25 +1808,27 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
         }
     }
 
-    async function saveAgreement() {
-        var zh = agreementText('zh');
-        var en = agreementText('en');
+    async function savePolicyDoc(doc) {
+        var zh = policyText(doc.prefix, 'zh');
+        var en = policyText(doc.prefix, 'en');
         if (zh.length > AGREEMENT_MAX) {
-            toast('中文协议不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
+            toast('中文' + doc.label + '不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
             return;
         }
         if (en.length > AGREEMENT_MAX) {
-            toast('英文协议不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
+            toast('英文' + doc.label + '不能超过 ' + AGREEMENT_MAX + ' 个字符', 'err');
             return;
         }
-        var btn = $('#agreement-save');
+        var btn = $('#' + doc.prefix + '-save');
         if (btn) btn.disabled = true;
         try {
-            var data = await api('/api/admin/config', { method: 'PATCH', body: { userAgreement: { zh: zh, en: en } } });
+            var patch = {};
+            patch[doc.key] = { zh: zh, en: en };
+            var data = await api('/api/admin/config', { method: 'PATCH', body: patch });
             state.config = data.config || data;
-            renderAgreementUpdated(state.config);
-            updateAgreementCounters();
-            toast('用户协议已保存', 'ok');
+            renderPolicyUpdated(state.config);
+            updatePolicyCounters();
+            toast(doc.label + '已保存', 'ok');
         } catch (err) {
             handleApiError(err);
         } finally {
@@ -1984,12 +2033,14 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
         var configSave = $('#config-save');
         if (configSave) configSave.addEventListener('click', saveConfig);
 
-        var agreementSave = $('#agreement-save');
-        if (agreementSave) agreementSave.addEventListener('click', saveAgreement);
-        var agreementZh = $('#cfg-agreement-zh');
-        if (agreementZh) agreementZh.addEventListener('input', updateAgreementCounters);
-        var agreementEn = $('#cfg-agreement-en');
-        if (agreementEn) agreementEn.addEventListener('input', updateAgreementCounters);
+        POLICY_DOCS.forEach(function (doc) {
+            var saveBtn = $('#' + doc.prefix + '-save');
+            if (saveBtn) saveBtn.addEventListener('click', function () { savePolicyDoc(doc); });
+            ['zh', 'en'].forEach(function (lang) {
+                var input = $('#cfg-' + doc.prefix + '-' + lang);
+                if (input) input.addEventListener('input', updatePolicyCounters);
+            });
+        });
 
         var auditRefresh = $('#audit-refresh');
         if (auditRefresh) auditRefresh.addEventListener('click', function () { loadAudit(); });

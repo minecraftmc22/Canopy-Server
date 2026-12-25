@@ -6,6 +6,13 @@ import fs from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { SERVER_VERSION, LIMITS, SENSITIVE_ACTIONS, DEFAULT_SETTINGS } from './protocol.mjs';
+import {
+    DEFAULT_USER_AGREEMENT,
+    DEFAULT_PRIVACY_POLICY,
+    DEFAULT_DISCLAIMER,
+    PRIVACY_POLICY_MAX_CHARS,
+    DISCLAIMER_MAX_CHARS,
+} from './config.mjs';
 import { createAudit } from './audit.mjs';
 import { renderAdminPage } from './admin-page.mjs';
 
@@ -28,6 +35,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const BACKUP_NAME_PATTERN = /^canopy-[\w.-]+\.sqlite$/;
 const ANNOUNCEMENT_MAX = LIMITS.ANNOUNCEMENT_MAX || 500;
 const USER_AGREEMENT_MAX = LIMITS.AGREEMENT_MAX || LIMITS.USER_AGREEMENT_MAX || 10000;
+/** Configurable { zh, en } policy documents sharing the user-agreement mechanics. */
+const POLICY_DOC_SPECS = Object.freeze({
+    userAgreement: { defaults: DEFAULT_USER_AGREEMENT, maxChars: USER_AGREEMENT_MAX },
+    privacyPolicy: { defaults: DEFAULT_PRIVACY_POLICY, maxChars: PRIVACY_POLICY_MAX_CHARS },
+    disclaimer: { defaults: DEFAULT_DISCLAIMER, maxChars: DISCLAIMER_MAX_CHARS },
+});
+const POLICY_DOC_KEYS = Object.freeze(Object.keys(POLICY_DOC_SPECS));
 const ANNOUNCEMENT_ACTIVE_COLUMNS = ['active', 'is_active', 'enabled'];
 const ANNOUNCEMENT_CREATOR_COLUMNS = ['created_by', 'admin_id', 'created_by_id', 'creator_id'];
 const TEMP_PASSWORD_LENGTH = 12;
@@ -328,6 +342,46 @@ function normalizeOptionalString(value, maxLength = 500) {
     const trimmed = value.trim();
     if (trimmed.length > maxLength) return null;
     return trimmed;
+}
+
+/** Extract a { zh, en } policy document from stored settings, falling back to the built-in default per language. */
+function normalizePolicyDoc(source, defaults) {
+    const doc = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
+    const docDefaults = defaults && typeof defaults === 'object' && !Array.isArray(defaults) ? defaults : {};
+    return {
+        zh: typeof doc.zh === 'string' ? doc.zh : (typeof docDefaults.zh === 'string' ? docDefaults.zh : ''),
+        en: typeof doc.en === 'string' ? doc.en : (typeof docDefaults.en === 'string' ? docDefaults.en : ''),
+    };
+}
+
+function normalizePolicyUpdatedAt(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Validate a policy document patch ({ zh?, en? }) from the admin config PATCH body.
+ * Mirrors the settings-module rules: non-object/non-string and over-limit text are
+ * invalid-arguments, per-language null keeps the current text, '' resets to the
+ * built-in default (applied when persisting).
+ */
+function parsePolicyDocPatch(name, raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { error: errorResponse(400, 'invalid-arguments', `${name} must be an object`) };
+    }
+    const doc = {};
+    for (const lang of ['zh', 'en']) {
+        if (!Object.prototype.hasOwnProperty.call(raw, lang)) continue;
+        if (raw[lang] === undefined || raw[lang] === null) continue;
+        if (typeof raw[lang] !== 'string') {
+            return { error: errorResponse(400, 'invalid-arguments', `${name}.${lang} must be a string`) };
+        }
+        const maxChars = POLICY_DOC_SPECS[name].maxChars;
+        if (raw[lang].length > maxChars) {
+            return { error: errorResponse(400, 'invalid-arguments', `${name}.${lang} must be at most ${maxChars} characters`) };
+        }
+        doc[lang] = raw[lang];
+    }
+    return { value: Object.keys(doc).length ? doc : null };
 }
 
 function parseTimestamp(value) {
@@ -2135,15 +2189,7 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
                 .filter((item) => item && typeof item === 'object' && typeof item.word === 'string')
                 .map((item) => ({ word: item.word, action: item.action === 'mask' ? 'mask' : 'block' }))
             : [];
-        const agreement = value.userAgreement && typeof value.userAgreement === 'object' && !Array.isArray(value.userAgreement)
-            ? value.userAgreement
-            : {};
-        const agreementDefaults = DEFAULT_SETTINGS.userAgreement
-            && typeof DEFAULT_SETTINGS.userAgreement === 'object'
-            && !Array.isArray(DEFAULT_SETTINGS.userAgreement)
-            ? DEFAULT_SETTINGS.userAgreement
-            : {};
-        return {
+        const result = {
             registrationOpen: value.registrationOpen !== undefined ? Boolean(value.registrationOpen) : DEFAULT_SETTINGS.registrationOpen,
             defaultMaxMembers: Number.isInteger(Number(value.defaultMaxMembers))
                 ? Number(value.defaultMaxMembers)
@@ -2156,19 +2202,12 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
                 : DEFAULT_SETTINGS.defaultAllowMemberQueue,
             defaultIsPublic: value.defaultIsPublic !== undefined ? Boolean(value.defaultIsPublic) : DEFAULT_SETTINGS.defaultIsPublic,
             sensitiveWords,
-            userAgreement: {
-                zh: typeof agreement.zh === 'string'
-                    ? agreement.zh
-                    : (typeof agreementDefaults.zh === 'string' ? agreementDefaults.zh : ''),
-                en: typeof agreement.en === 'string'
-                    ? agreement.en
-                    : (typeof agreementDefaults.en === 'string' ? agreementDefaults.en : ''),
-            },
-            userAgreementUpdatedAt: typeof value.userAgreementUpdatedAt === 'number'
-                && Number.isFinite(value.userAgreementUpdatedAt)
-                ? value.userAgreementUpdatedAt
-                : null,
         };
+        for (const key of POLICY_DOC_KEYS) {
+            result[key] = normalizePolicyDoc(value[key], POLICY_DOC_SPECS[key].defaults);
+            result[`${key}UpdatedAt`] = normalizePolicyUpdatedAt(value[`${key}UpdatedAt`]);
+        }
+        return result;
     }
 
     function readSettingsObject() {
@@ -2245,10 +2284,23 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
         }
         const current = readSettingsObject();
         const merged = { ...current, ...patch };
-        if (patch.userAgreement) {
+        for (const key of POLICY_DOC_KEYS) {
+            const docPatch = patch[key];
+            if (!docPatch) continue;
             // per-language merge: a partial patch (e.g. {zh}) must not drop the other language
-            merged.userAgreement = { ...current.userAgreement, ...patch.userAgreement };
-            merged.userAgreementUpdatedAt = Date.now();
+            const mergedDoc = { ...current[key], ...docPatch };
+            for (const lang of ['zh', 'en']) {
+                // an empty string resets that language back to the built-in default text
+                if (docPatch[lang] === '' && typeof POLICY_DOC_SPECS[key].defaults[lang] === 'string') {
+                    mergedDoc[lang] = POLICY_DOC_SPECS[key].defaults[lang];
+                }
+            }
+            merged[key] = mergedDoc;
+            // stamp the matching timestamp when the content actually changed,
+            // mirroring the settings module's update semantics
+            if (mergedDoc.zh !== current[key].zh || mergedDoc.en !== current[key].en) {
+                merged[`${key}UpdatedAt`] = Date.now();
+            }
         }
         const settingsInfo = getTableInfo('settings');
         if (settingsInfo && settingsInfo.columns.has('updated_at')) {
@@ -2313,24 +2365,11 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
             }
             patch.sensitiveWords = normalized;
         }
-        if (has('userAgreement')) {
-            const raw = body.userAgreement;
-            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-                return errorResponse(400, 'invalid-arguments', 'userAgreement must be an object');
-            }
-            const agreement = {};
-            for (const lang of ['zh', 'en']) {
-                if (!Object.prototype.hasOwnProperty.call(raw, lang)) continue;
-                if (raw[lang] === undefined || raw[lang] === null) continue;
-                if (typeof raw[lang] !== 'string') {
-                    return errorResponse(400, 'invalid-arguments', `userAgreement.${lang} must be a string`);
-                }
-                if (raw[lang].length > USER_AGREEMENT_MAX) {
-                    return errorResponse(400, 'invalid-arguments', `userAgreement.${lang} must be at most ${USER_AGREEMENT_MAX} characters`);
-                }
-                agreement[lang] = raw[lang];
-            }
-            if (Object.keys(agreement).length) patch.userAgreement = agreement;
+        for (const key of POLICY_DOC_KEYS) {
+            if (!has(key)) continue;
+            const parsed = parsePolicyDocPatch(key, body[key]);
+            if (parsed.error) return parsed.error;
+            if (parsed.value) patch[key] = parsed.value;
         }
         const keys = Object.keys(patch);
         if (!keys.length) return okResponse(configResponse());

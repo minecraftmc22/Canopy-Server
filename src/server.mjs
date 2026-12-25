@@ -109,6 +109,7 @@ export function createServer(options = {}) {
     const settingKeys = [
         'registrationOpen', 'defaultMaxMembers', 'defaultAllowMemberPlayback',
         'defaultAllowMemberQueue', 'defaultIsPublic', 'sensitiveWords', 'userAgreement',
+        'privacyPolicy', 'disclaimer',
     ];
     const settingsPatch = {};
     for (const key of settingKeys) {

@@ -26,6 +26,12 @@ function parseList(value) {
 /** Max characters for each language of the user agreement. */
 export const USER_AGREEMENT_MAX_CHARS = 10000;
 
+/** Max characters for each language of the privacy policy. */
+export const PRIVACY_POLICY_MAX_CHARS = 10000;
+
+/** Max characters for each language of the disclaimer. */
+export const DISCLAIMER_MAX_CHARS = 10000;
+
 /**
  * Built-in default User Agreement shown at account registration.
  * Used whenever the stored settings have no customized text; admins override
@@ -44,6 +50,50 @@ export const DEFAULT_USER_AGREEMENT = Object.freeze({
         + '3. Responsibility for the music played in rooms and its copyright lies entirely with the users who play it; this service does not store or forward any audio;\n'
         + '4. Administrators may ban or delete accounts that violate the terms above;\n'
         + '5. Your account data (username, nickname, friends, playlists and history) is stored on this server; export a backup before leaving.',
+});
+
+/**
+ * Built-in default Privacy Policy.
+ * Used whenever the stored settings have no customized text; admins override
+ * it via the privacyPolicy setting ({ zh?, en? }).
+ */
+export const DEFAULT_PRIVACY_POLICY = Object.freeze({
+    zh: '本服务器的隐私政策如下：\n'
+        + '1. 收集范围：用户名、昵称、头像、好友关系、歌单与一起听历史、房间聊天与私信内容、登录 IP 与时间，仅用于提供服务与安全、滥用审核；\n'
+        + '2. 存储位置：上述数据保存在本服务器的 SQLite 数据库与文件中，本服务不存储、不转发任何音频；\n'
+        + '3. 可见范围：管理员可在管理面板查看与删除相关内容；\n'
+        + '4. 保留期限：数据在账号存续期间保留，注销或删除账号后随账号数据一并清理；\n'
+        + '5. 第三方：不向任何第三方出售或共享你的数据，托管基础设施正常运行所必需的除外；\n'
+        + '6. 你的权利：你可以联系运营者导出或删除你的数据。',
+    en: 'The privacy policy of this server is as follows:\n'
+        + '1. Scope of collection: username, nickname, avatar, friend relationships, playlists and listen-together history, room chat and direct message content, login IP addresses and timestamps; collected only to provide the service and for security and abuse review;\n'
+        + '2. Storage location: the data above is stored in this server\'s SQLite database and files; this service does not store or forward any audio;\n'
+        + '3. Visibility: administrators may view and delete such content from the admin panel;\n'
+        + '4. Retention: data is retained while the account exists and is cleaned up together with the account data after deletion or deregistration;\n'
+        + '5. Third parties: your data is not sold to or shared with any third party, except as required for the hosting infrastructure to operate;\n'
+        + '6. Your rights: you may contact the operator to export or delete your data.',
+});
+
+/**
+ * Built-in default Disclaimer.
+ * Used whenever the stored settings have no customized text; admins override
+ * it via the disclaimer setting ({ zh?, en? }).
+ */
+export const DEFAULT_DISCLAIMER = Object.freeze({
+    zh: '本服务器的免责声明如下：\n'
+        + '1. 本服务按「现状」提供，不对可用性、准确性作出任何担保；\n'
+        + '2. 房间内播放音乐的版权与合规责任由使用者自行承担；\n'
+        + '3. 服务端不存储、不转发任何音频；\n'
+        + '4. 自托管运营者对其服务器上的内容与日志负责；\n'
+        + '5. 对因数据丢失或服务中断造成的损失不承担责任；\n'
+        + '6. 管理员删除内容不构成对内容合规性的认可。',
+    en: 'The disclaimer of this server is as follows:\n'
+        + '1. This service is provided "as is", with no guarantee of availability or accuracy;\n'
+        + '2. Responsibility for the copyright and compliance of music played in rooms lies entirely with the users who play it;\n'
+        + '3. The server does not store or forward any audio;\n'
+        + '4. Self-hosting operators are responsible for the content and logs on their own servers;\n'
+        + '5. No liability is accepted for losses caused by data loss or service interruptions;\n'
+        + '6. Deletion of content by administrators does not constitute an endorsement of that content\'s compliance.',
 });
 
 /**
@@ -84,6 +134,10 @@ function cloneSettings(value) {
         sensitiveWords: value.sensitiveWords.map((item) => ({ word: item.word, action: item.action })),
         userAgreement: { zh: value.userAgreement.zh, en: value.userAgreement.en },
         userAgreementUpdatedAt: value.userAgreementUpdatedAt,
+        privacyPolicy: { zh: value.privacyPolicy.zh, en: value.privacyPolicy.en },
+        privacyPolicyUpdatedAt: value.privacyPolicyUpdatedAt,
+        disclaimer: { zh: value.disclaimer.zh, en: value.disclaimer.en },
+        disclaimerUpdatedAt: value.disclaimerUpdatedAt,
     };
 }
 
@@ -97,32 +151,44 @@ function defaultSettings() {
         sensitiveWords: DEFAULT_SETTINGS.sensitiveWords.map((item) => ({ ...item })),
         userAgreement: { zh: DEFAULT_USER_AGREEMENT.zh, en: DEFAULT_USER_AGREEMENT.en },
         userAgreementUpdatedAt: null,
+        privacyPolicy: { zh: DEFAULT_PRIVACY_POLICY.zh, en: DEFAULT_PRIVACY_POLICY.en },
+        privacyPolicyUpdatedAt: null,
+        disclaimer: { zh: DEFAULT_DISCLAIMER.zh, en: DEFAULT_DISCLAIMER.en },
+        disclaimerUpdatedAt: null,
     };
 }
 
+/** Configurable policy documents sharing the user-agreement mechanics. */
+const POLICY_DOCS = {
+    userAgreement: { defaults: DEFAULT_USER_AGREEMENT, maxChars: USER_AGREEMENT_MAX_CHARS },
+    privacyPolicy: { defaults: DEFAULT_PRIVACY_POLICY, maxChars: PRIVACY_POLICY_MAX_CHARS },
+    disclaimer: { defaults: DEFAULT_DISCLAIMER, maxChars: DISCLAIMER_MAX_CHARS },
+};
+
 /**
- * Validate a userAgreement patch and merge it over the current agreement.
- * Missing zh/en keys keep the current text; an empty string resets that
+ * Validate a policy document patch ({ zh?, en? }) and merge it over the current
+ * text. Missing zh/en keys keep the current text; an empty string resets that
  * language back to the built-in default text.
  */
-function mergeUserAgreementPatch(input, current) {
+function mergePolicyDocPatch(name, input, current) {
+    const { defaults, maxChars } = POLICY_DOCS[name];
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
-        throw new SettingsError('userAgreement must be an object with optional zh/en strings');
+        throw new SettingsError(`${name} must be an object with optional zh/en strings`);
     }
     const merged = { zh: current.zh, en: current.en };
     for (const lang of ['zh', 'en']) {
         if (!(lang in input)) continue;
         const text = input[lang];
         if (typeof text !== 'string') {
-            throw new SettingsError(`userAgreement.${lang} must be a string`);
+            throw new SettingsError(`${name}.${lang} must be a string`);
         }
-        if (text.length > USER_AGREEMENT_MAX_CHARS) {
+        if (text.length > maxChars) {
             throw new SettingsError(
-                `userAgreement.${lang} is too long (max ${USER_AGREEMENT_MAX_CHARS} chars)`,
+                `${name}.${lang} is too long (max ${maxChars} chars)`,
                 'payload-too-large',
             );
         }
-        merged[lang] = text === '' ? DEFAULT_USER_AGREEMENT[lang] : text;
+        merged[lang] = text === '' ? defaults[lang] : text;
     }
     return merged;
 }
@@ -278,18 +344,19 @@ function mapLoadedSettings(stored) {
             merged.sensitiveWords = defaults.sensitiveWords;
         }
     }
-    if (stored.userAgreement && typeof stored.userAgreement === 'object' && !Array.isArray(stored.userAgreement)) {
-        const agreement = { ...defaults.userAgreement };
-        for (const lang of ['zh', 'en']) {
-            const text = stored.userAgreement[lang];
-            if (typeof text === 'string' && text && text.length <= USER_AGREEMENT_MAX_CHARS) agreement[lang] = text;
+    for (const name of ['userAgreement', 'privacyPolicy', 'disclaimer']) {
+        if (stored[name] && typeof stored[name] === 'object' && !Array.isArray(stored[name])) {
+            const doc = { ...defaults[name] };
+            for (const lang of ['zh', 'en']) {
+                const text = stored[name][lang];
+                if (typeof text === 'string' && text && text.length <= POLICY_DOCS[name].maxChars) doc[lang] = text;
+            }
+            merged[name] = doc;
         }
-        merged.userAgreement = agreement;
-    }
-    if (typeof stored.userAgreementUpdatedAt === 'number'
-        && Number.isFinite(stored.userAgreementUpdatedAt)
-        && stored.userAgreementUpdatedAt >= 0) {
-        merged.userAgreementUpdatedAt = stored.userAgreementUpdatedAt;
+        const updatedAt = stored[`${name}UpdatedAt`];
+        if (typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt >= 0) {
+            merged[`${name}UpdatedAt`] = updatedAt;
+        }
     }
     return merged;
 }
@@ -361,13 +428,27 @@ export function createSettings({ db, config, log } = {}) {
             next.sensitiveWords = normalizeSensitiveWords(patch.sensitiveWords);
         }
         if ('userAgreement' in patch) {
-            const agreement = mergeUserAgreementPatch(patch.userAgreement, next.userAgreement);
+            const agreement = mergePolicyDocPatch('userAgreement', patch.userAgreement, next.userAgreement);
             // Record when the agreement content actually changed (empty strings
             // resetting a language back to the default count as a change).
             if (agreement.zh !== next.userAgreement.zh || agreement.en !== next.userAgreement.en) {
                 next.userAgreementUpdatedAt = Date.now();
             }
             next.userAgreement = agreement;
+        }
+        if ('privacyPolicy' in patch) {
+            const policy = mergePolicyDocPatch('privacyPolicy', patch.privacyPolicy, next.privacyPolicy);
+            if (policy.zh !== next.privacyPolicy.zh || policy.en !== next.privacyPolicy.en) {
+                next.privacyPolicyUpdatedAt = Date.now();
+            }
+            next.privacyPolicy = policy;
+        }
+        if ('disclaimer' in patch) {
+            const disclaimer = mergePolicyDocPatch('disclaimer', patch.disclaimer, next.disclaimer);
+            if (disclaimer.zh !== next.disclaimer.zh || disclaimer.en !== next.disclaimer.en) {
+                next.disclaimerUpdatedAt = Date.now();
+            }
+            next.disclaimer = disclaimer;
         }
         state = next;
         persist();
