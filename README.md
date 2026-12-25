@@ -32,7 +32,7 @@ Canopy-Server 是 JES（Folia 模组 [`Just-Enough-Setting`](https://github.com/
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
-| Windows 安装包 | `canopy-server-<版本>-win-setup.exe` | Inno Setup 安装包，自带 Node.js 22 运行时；开始菜单 / 桌面快捷方式启动，数据默认在 `%LOCALAPPDATA%\CanopyServer` |
+| Windows 安装包 | `canopy-server-<版本>-win-setup.exe` | Inno Setup 安装包，自带 Node.js 22 运行时；默认创建桌面快捷方式（可在任务里取消）+ 开始菜单里的「Canopy Server」与「Canopy Server 管理面板」快捷方式，数据默认在 `%LOCALAPPDATA%\CanopyServer` |
 | Windows 便携版 | `canopy-server-<版本>-win-portable.zip` | 解压后双击 `scripts\start.bat`；自带 `runtime\node.exe` |
 | Ubuntu / Debian | `canopy-server_<版本>_amd64.deb` | `sudo dpkg -i` 安装；自带 Node.js 22 运行时与 systemd 服务 `canopy-server`（`/opt/canopy-server`、配置 `/etc/default/canopy-server`、数据 `/var/lib/canopy-server`） |
 | Linux 便携版 | `canopy-server-<版本>-linux-x64-portable.tar.gz` | 解压后 `./scripts/start.sh`；自带 `runtime/node` |
@@ -51,6 +51,7 @@ sudo -u canopy CANOPY_DATA_DIR=/var/lib/canopy-server \
   /opt/canopy-server/runtime/node/bin/node /opt/canopy-server/src/server.mjs create-admin admin
 sudo systemctl restart canopy-server
 systemctl status canopy-server
+# 桌面环境里可用 `canopy-server-admin` 或应用菜单「Canopy Server 管理面板」直接打开 /admin
 ```
 
 ## 快速开始（本地）
@@ -77,7 +78,9 @@ curl http://127.0.0.1:8787/api/health
 # {"ok":true,"service":"canopy","version":"1.0.0","serverTime":...}
 ```
 
-`CANOPY_ADMINS` 里列出的用户名是**保留名**：公开注册接口（`/api/register`）会以 `admin-protected` 拒绝这些用户名（大小写不敏感），因此管理员账号必须用上面的 `create-admin` 命令创建（或由已有管理员在管理面板里授予）。如果库里已存在同名普通账号，服务端会在**启动时或该账号登录时**自动把它提升为管理员。之后打开 `http://127.0.0.1:8787/admin` 进入管理面板。
+**首次打开管理面板**（`http://127.0.0.1:8787/admin`）时，如果服务器里还没有任何账号，页面会直接进入**初始化界面**：填写管理员用户名 / 昵称 / 密码创建第一个管理员并自动登录（配置了 `CANOPY_ADMINS` 时用户名需是列表之一）。一旦已有普通用户，网页初始化会自动关闭（防抢注），此时只能用 `create-admin` 命令创建管理员。
+
+`CANOPY_ADMINS` 里列出的用户名是**保留名**：公开注册接口（`/api/register`）会以 `admin-protected` 拒绝这些用户名（大小写不敏感），因此管理员账号需用上面的 `create-admin` 命令创建，或在首次打开管理面板时用初始化界面创建（或由已有管理员在管理面板里授予）。如果库里已存在同名普通账号，服务端会在**启动时或该账号登录时**自动把它提升为管理员。之后打开 `http://127.0.0.1:8787/admin` 进入管理面板。
 
 ## 环境变量
 

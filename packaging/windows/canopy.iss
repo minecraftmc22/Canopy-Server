@@ -46,7 +46,8 @@ Source: "..\..\dist\portable\*"; DestDir: "{app}"; Flags: recursesubdirs createa
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\scripts\start.bat"; WorkingDir: "{app}"; Comment: "启动 Canopy Server"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\scripts\start.bat"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName} 管理面板"; Filename: "{app}\scripts\open-admin.bat"; WorkingDir: "{app}"; Comment: "在浏览器打开管理面板"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\scripts\start.bat"; WorkingDir: "{app}"; Comment: "启动 Canopy Server"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\scripts\start.bat"; Description: "立即启动 Canopy Server"; Flags: shellexec nowait skipifsilent postinstall

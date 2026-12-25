@@ -2890,6 +2890,70 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
         return errorResponse(404, 'not-found');
     }
 
+    function countAllUsers() {
+        try {
+            const row = d.prepare('SELECT COUNT(*) AS count FROM users').get();
+            return Number(row && row.count ? row.count : 0);
+        } catch {
+            return 0;
+        }
+    }
+
+    function setupStatus() {
+        const totalUsers = countAllUsers();
+        const admins = Array.isArray(cfg.admins) ? cfg.admins.filter((item) => typeof item === 'string' && item) : [];
+        return { needed: totalUsers === 0, totalUsers, adminsConfigured: admins };
+    }
+
+    /** 首次运行引导：库里还没有任何账号时，允许在后台页面创建第一个管理员（不走公开注册/CLI）。 */
+    function handleSetup(method, body, ip) {
+        if (method === 'GET') {
+            const status = setupStatus();
+            return okResponse({ setup: status, ...status });
+        }
+        if (method !== 'POST') return methodNotAllowed();
+        const status = setupStatus();
+        if (!status.needed) {
+            return errorResponse(403, 'forbidden', 'Setup has already been completed. Please log in instead.');
+        }
+        const username = typeof body.username === 'string' ? body.username.trim() : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : '';
+        if (!username || !password) return errorResponse(400, 'invalid-arguments', 'Username and password are required');
+        if (status.adminsConfigured.length
+            && !status.adminsConfigured.some((name) => String(name).toLowerCase() === username.toLowerCase())) {
+            return errorResponse(400, 'admin-protected', `Username must be one of the configured CANOPY_ADMINS: ${status.adminsConfigured.join(', ')}`);
+        }
+        if (!auth || typeof auth.createAdminAccount !== 'function') {
+            return errorResponse(500, 'invalid-arguments', 'Auth service unavailable');
+        }
+        const created = auth.createAdminAccount(username, password, nickname ? { nickname } : {});
+        if (!created || created.ok !== true) {
+            return errorResponse(400, created && created.error ? created.error : 'invalid-arguments', created && created.message ? created.message : undefined);
+        }
+        let token = null;
+        let user = created.user || null;
+        if (typeof auth.login === 'function') {
+            const logged = auth.login({ username, password }, ip);
+            if (logged && logged.ok) {
+                token = logged.token || null;
+                user = logged.user || user;
+            }
+        }
+        logLine('info', `first-run admin created via web setup: ${username}`);
+        try {
+            auditLog({
+                adminId: user && user.id ? user.id : null,
+                action: 'user.set_admin',
+                targetType: 'user',
+                targetId: user && user.id ? user.id : null,
+                detail: { via: 'first-run-setup', created: created.created !== false },
+                ip,
+            });
+        } catch { /* audit failure must not break setup */ }
+        return okResponse({ token, user, created: created.created !== false });
+    }
+
     function route(request) {
         try {
             const req = request && typeof request === 'object' ? request : {};
@@ -2924,6 +2988,7 @@ export function createAdmin({ db: dbInput, auth, rooms, settings, config, audit,
             }
 
             if (!isAdminIpAllowed(ip, cfg.adminIps)) return errorResponse(403, 'ip-not-allowed');
+            if (pathname === '/api/admin/setup') return handleSetup(method, body, ip);
             const token = extractToken(req, query);
             if (!token) return errorResponse(401, 'unauthorized');
             let user = resolveTokenUser(token, ip);

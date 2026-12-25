@@ -21,6 +21,7 @@ mkdir -p "$STAGE/DEBIAN" \
     "$STAGE/lib/systemd/system" \
     "$STAGE/etc/default" \
     "$STAGE/usr/bin" \
+    "$STAGE/usr/share/applications" \
     "$STAGE/usr/share/doc/canopy-server"
 
 cp -r src package.json LICENSE README.md docs scripts "$STAGE/opt/canopy-server/"
@@ -28,6 +29,19 @@ cp -r runtime/node "$STAGE/opt/canopy-server/runtime/node"
 chmod +x "$STAGE/opt/canopy-server/scripts/start.sh"
 cp deploy/canopy-server.service "$STAGE/lib/systemd/system/canopy-server.service"
 ln -s /opt/canopy-server/scripts/start.sh "$STAGE/usr/bin/canopy-server"
+printf '%s\n' '#!/bin/sh' 'exec xdg-open http://127.0.0.1:8787/admin' > "$STAGE/usr/bin/canopy-server-admin"
+chmod 0755 "$STAGE/usr/bin/canopy-server-admin"
+cat > "$STAGE/usr/share/applications/canopy-server-admin.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Canopy Server 管理面板
+Name[en]=Canopy Server Admin
+Comment=Open the Canopy Server admin panel in the browser
+Comment[en]=Open the Canopy Server admin panel in the browser
+Exec=xdg-open http://127.0.0.1:8787/admin
+Terminal=false
+Categories=Network;
+EOF
 cp LICENSE "$STAGE/usr/share/doc/canopy-server/copyright"
 
 cat > "$STAGE/etc/default/canopy-server" <<'EOF'

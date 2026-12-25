@@ -695,3 +695,69 @@ test('WS error frames echo the client requestId', async () => {
         await ctx.stop();
     }
 });
+
+test('first-run admin setup via /api/admin/setup', async () => {
+    const ctx = await startTestServer();
+    try {
+        const before = await api(ctx.url, '/api/admin/setup');
+        assert.equal(before.status, 200);
+        assert.equal(before.json.ok, true);
+        assert.equal(before.json.needed, true);
+
+        const created = await api(ctx.url, '/api/admin/setup', {
+            method: 'POST',
+            body: { username: 'rootadmin', password: 'password123', nickname: 'Root' },
+        });
+        assert.equal(created.status, 200, created.text);
+        assert.equal(created.json.ok, true);
+        assert.equal(created.json.user.isAdmin, true);
+        assert.ok(created.json.token, 'setup should auto-login with a token');
+
+        const login = await api(ctx.url, '/api/login', { method: 'POST', body: { username: 'rootadmin', password: 'password123' } });
+        assert.equal(login.json.ok, true);
+        assert.equal(login.json.user.isAdmin, true);
+
+        const after = await api(ctx.url, '/api/admin/setup');
+        assert.equal(after.json.needed, false);
+        const again = await api(ctx.url, '/api/admin/setup', {
+            method: 'POST',
+            body: { username: 'other', password: 'password123' },
+        });
+        assert.equal(again.status, 403);
+        assert.equal(again.json.error, 'forbidden');
+    } finally {
+        await ctx.stop();
+    }
+
+    const ctx2 = await startTestServer({ admins: ['admin'] });
+    try {
+        const bad = await api(ctx2.url, '/api/admin/setup', {
+            method: 'POST',
+            body: { username: 'other', password: 'password123' },
+        });
+        assert.equal(bad.status, 400);
+        assert.equal(bad.json.error, 'admin-protected');
+        const good = await api(ctx2.url, '/api/admin/setup', {
+            method: 'POST',
+            body: { username: 'admin', password: 'password123' },
+        });
+        assert.equal(good.status, 200, good.text);
+        assert.equal(good.json.user.isAdmin, true);
+    } finally {
+        await ctx2.stop();
+    }
+
+    const ctx3 = await startTestServer();
+    try {
+        await registerUser(ctx3.url, 'normaluser', 'password123');
+        const state = await api(ctx3.url, '/api/admin/setup');
+        assert.equal(state.json.needed, false, 'once any account exists web setup must be closed');
+        const blocked = await api(ctx3.url, '/api/admin/setup', {
+            method: 'POST',
+            body: { username: 'sneaky', password: 'password123' },
+        });
+        assert.equal(blocked.status, 403);
+    } finally {
+        await ctx3.stop();
+    }
+});

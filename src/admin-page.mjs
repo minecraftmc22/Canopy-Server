@@ -297,6 +297,32 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
     </div>
 </div>
 
+<div id="setup-view" class="login-wrap hidden">
+    <div class="login-card">
+        <div class="login-logo">C</div>
+        <h1>初始化 Canopy Server</h1>
+        <p class="hint">首次启动还没有任何账号：请在这里创建第一个管理员账号。完成后普通账号可在客户端注册，其他管理员由这里的管理面板授予。</p>
+        <p id="setup-reserved" class="hint hidden"></p>
+        <form id="setup-form" autocomplete="off">
+            <label class="field">管理员用户名
+                <input class="input" id="setup-username" name="username" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" style="width:100%" />
+            </label>
+            <label class="field">昵称（可选）
+                <input class="input" id="setup-nickname" name="nickname" maxlength="32" style="width:100%" />
+            </label>
+            <label class="field">密码（至少 8 位）
+                <input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" style="width:100%" />
+            </label>
+            <label class="field">确认密码
+                <input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" required style="width:100%" />
+            </label>
+            <div id="setup-error" class="form-error hidden"></div>
+            <button class="btn primary block" id="setup-submit" type="submit">创建管理员并进入后台</button>
+        </form>
+        <p class="hint login-note">如果服务端配置了 CANOPY_ADMINS，用户名需是其中之一；创建完成后此页面不会再出现。</p>
+    </div>
+</div>
+
 <div id="app-view" class="hidden">
     <header class="topbar">
         <div class="brand">Canopy Admin</div>
@@ -787,7 +813,9 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
         stopPolling();
         var app = $('#app-view');
         var login = $('#login-view');
+        var setup = $('#setup-view');
         if (app) app.classList.add('hidden');
+        if (setup) setup.classList.add('hidden');
         if (login) login.classList.remove('hidden');
         loginError(message || '');
         var username = $('#login-username');
@@ -799,7 +827,9 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
     function showApp() {
         var app = $('#app-view');
         var login = $('#login-view');
+        var setup = $('#setup-view');
         if (login) login.classList.add('hidden');
+        if (setup) setup.classList.add('hidden');
         if (app) app.classList.remove('hidden');
         var who = state.user && (state.user.username || state.user.nickname) ? (state.user.username || state.user.nickname) : '';
         var nameEl = $('#admin-name');
@@ -913,7 +943,112 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
         }
     }
 
+    function setupError(message) {
+        var el = $('#setup-error');
+        if (!el) return;
+        if (message) {
+            el.textContent = message;
+            el.classList.remove('hidden');
+        } else {
+            el.textContent = '';
+            el.classList.add('hidden');
+        }
+    }
+
+    function showSetup(info) {
+        stopPolling();
+        var app = $('#app-view');
+        var login = $('#login-view');
+        var setup = $('#setup-view');
+        if (app) app.classList.add('hidden');
+        if (login) login.classList.add('hidden');
+        if (setup) setup.classList.remove('hidden');
+        var reserved = info && Array.isArray(info.adminsConfigured) ? info.adminsConfigured : [];
+        var hint = $('#setup-reserved');
+        if (hint) {
+            if (reserved.length) {
+                hint.textContent = '服务端已配置保留管理员用户名：' + reserved.join('、') + '（请用其中一个注册）';
+                hint.classList.remove('hidden');
+            } else {
+                hint.textContent = '';
+                hint.classList.add('hidden');
+            }
+        }
+        setupError('');
+        var username = $('#setup-username');
+        if (username) {
+            setTimeout(function () { try { username.focus(); } catch (err) { /* ignore */ } }, 0);
+        }
+    }
+
+    async function handleSetup(event) {
+        event.preventDefault();
+        var username = $('#setup-username').value.trim();
+        var nickname = $('#setup-nickname').value.trim();
+        var password = $('#setup-password').value;
+        var confirm = $('#setup-confirm').value;
+        if (!username || !password) {
+            setupError('请输入管理员用户名和密码');
+            return;
+        }
+        if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+            setupError('用户名需为 3–20 位字母、数字或下划线');
+            return;
+        }
+        if (password.length < 8) {
+            setupError('密码至少 8 位');
+            return;
+        }
+        if (password !== confirm) {
+            setupError('两次输入的密码不一致');
+            return;
+        }
+        var submit = $('#setup-submit');
+        if (submit) submit.disabled = true;
+        setupError('');
+        try {
+            var res = await fetch('/api/admin/setup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: username, password: password, nickname: nickname || undefined })
+            });
+            var data = null;
+            try { data = await res.json(); } catch (err) { data = null; }
+            if (!res.ok || !data || data.ok === false) {
+                var code = data && data.error ? data.error : ('HTTP ' + res.status);
+                throw new Error(errText(code, data && data.message ? data.message : ''));
+            }
+            if (data.token) {
+                state.token = data.token;
+                state.user = data.user || null;
+                try {
+                    sessionStorage.setItem(TOKEN_KEY, state.token);
+                    sessionStorage.setItem(USER_KEY, JSON.stringify(state.user || {}));
+                } catch (err) { /* ignore */ }
+                showApp();
+                toast('管理员账号已创建', 'ok');
+            } else {
+                showLogin('');
+                toast('管理员账号已创建，请登录', 'ok');
+            }
+        } catch (err) {
+            setupError(err && err.message ? err.message : '初始化失败');
+        } finally {
+            if (submit) submit.disabled = false;
+        }
+    }
+
     async function boot() {
+        try {
+            var setupRes = await fetch('/api/admin/setup', { cache: 'no-store' });
+            if (setupRes.ok) {
+                var setupData = await setupRes.json();
+                if (setupData && setupData.ok !== false && setupData.needed) {
+                    showSetup(setupData);
+                    return;
+                }
+            }
+        } catch (err) { /* 老服务端或网络异常：按原流程走登录 */ }
         try {
             state.user = JSON.parse(sessionStorage.getItem(USER_KEY) || 'null');
         } catch (err) {
@@ -1901,6 +2036,8 @@ textarea { width: 100%; resize: vertical; min-height: 74px; font-family: inherit
     function bindEvents() {
         var loginForm = $('#login-form');
         if (loginForm) loginForm.addEventListener('submit', handleLogin);
+        var setupForm = $('#setup-form');
+        if (setupForm) setupForm.addEventListener('submit', handleSetup);
         var logout = $('#logout-btn');
         if (logout) {
             logout.addEventListener('click', function () {

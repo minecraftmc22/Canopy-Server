@@ -358,6 +358,12 @@ or currently share an open room. Sensitive words and rate limits apply.
 token of an `is_admin` user and (when `CANOPY_ADMIN_IPS` is set) an allowed source IP.
 Every mutation writes an `admin_audit` row.
 
+- First-run setup (public, only while no accounts exist yet):
+  `GET /api/admin/setup` → `{ ok:true, needed:boolean, totalUsers, adminsConfigured:[names] }`;
+  `POST /api/admin/setup { username, password, nickname? }` → `{ ok:true, token, user }`
+  (creates the first admin account + logs in; when `CANOPY_ADMINS` is set the username must be one of
+  its entries; once any user exists it returns 403 `forbidden`). The `/admin` page shows this setup
+  screen automatically on first open.
 - `GET /api/admin/stats` → `{ ok:true, stats:{ onlineUsers, connections, activeRooms, totalRooms, totalUsers, messages24h, dm24h }, serverTime, version }`
 - `GET /api/admin/users?query=&page=&limit=` → `{ ok:true, users:[...], total }`
 - `GET /api/admin/users/:id` → `{ ok:true, user, friendsCount, roomsCount, historyCount }`
