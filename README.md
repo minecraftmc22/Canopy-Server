@@ -193,7 +193,7 @@ CANOPY_PUBLIC_URL=https://canopy.example.com
 CANOPY_TRUST_PROXY=1
 ```
 
-客户端在配置服务器地址时填写 `https://canopy.example.com`（WebSocket 会自动使用 `wss://`）。如果直接以明文 HTTP 暴露在公网，登录密码、token 与聊天内容会以明文传输，**不建议**这样做。
+客户端在配置服务器地址时填写 `https://canopy.example.com`（WebSocket 会自动使用 `wss://`；不带协议的地址也默认按 HTTPS）。从 JES 1.9.5 起（1.9.4 的安全修复随 1.9.5 一起发布），客户端只接受 HTTPS / WSS：非本机地址填 `http://` 会被直接拒绝，登录密码、token 与聊天内容不会再经明文传输；API 请求也不跟随跳到别的地址或降级成明文的跳转（同源的跳转照常），所以反向代理不要把 `/api/*` 跳转到别处，客户端填的应当是最终地址。明文 `http://` 只保留给本机回环地址（`127.0.0.1` / `localhost` / `::1`）作调试用途，所以局域网或公网部署必须像上面这样配好 TLS（临时调试也可以用 SSH 端口转发，把远端服务映射成本机的 `127.0.0.1`）。
 
 ## 管理面板（`/admin`）
 
@@ -208,7 +208,7 @@ CANOPY_TRUST_PROXY=1
 ## 客户端与协议
 
 - 协议（HTTP API、WebSocket 帧、错误码、限制常量与数据结构）以 [`docs/protocol.md`](docs/protocol.md) 为准；服务端常量定义在 `src/protocol.mjs`，JES 模组侧的镜像为 `mods/Just-Enough-Setting/together/protocol.cjs`，两边必须保持一致。
-- JES 客户端在「一起听」中把服务器地址设为你的 Canopy-Server 地址（如 `https://canopy.example.com` 或本机 `http://127.0.0.1:8787`）即可注册 / 登录并开房间。
+- JES 客户端在「一起听」中把服务器地址设为你的 Canopy-Server 地址（如 `https://canopy.example.com`；本机调试可用 `http://127.0.0.1:8787`，非本机地址必须是 HTTPS / WSS）即可注册 / 登录并开房间。
 - 主要入口：
     - HTTP API：`/api/*`（JSON，认证使用 `Authorization: Bearer <token>` 或 `?token=`）
     - WebSocket：`/ws?token=<token>`
